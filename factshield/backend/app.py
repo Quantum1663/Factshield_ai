@@ -1,0 +1,365 @@
+import os
+from dotenv import load_dotenv
+from pathlib import Path
+import sqlite3
+
+# Load environment variables at the absolute start
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR.parent / ".env")
+
+# Core logic imports - MUST stay after load_dotenv
+from models.classifier import classify
+from models.interpretability import explain_prediction
+from rag.retrieval import retrieve_fact
+from utils.live_search import search_news
+from utils.web_scraper import scrape_article
+from utils.vector_updater import add_new_evidence
+
+from fastapi import FastAPI, File, UploadFile, BackgroundTasks, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import faiss
+import json
+import pytesseract
+from PIL import Image, UnidentifiedImageError
+import io
+import tempfile
+import uuid
+from faster_whisper import WhisperModel
+try:
+    from moviepy import VideoFileClip
+except ImportError:
+    from moviepy.editor import VideoFileClip
+
+# Initialize Faster-Whisper
+whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
+
+DATA_DIR = BASE_DIR / "data"
+TASK_DB_PATH = DATA_DIR / "tasks.db"
+
+# Setup app
+app = FastAPI(title="SAMI: Social Integrity System")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class NewsRequest(BaseModel):
+    text: str
+
+
+def init_task_db():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(TASK_DB_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                task_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                result_json TEXT,
+                error TEXT,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.commit()
+
+
+def save_task(task_id: str, status: str, result=None, error: str | None = None):
+    result_json = json.dumps(result, ensure_ascii=False) if result is not None else None
+    with sqlite3.connect(TASK_DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO tasks (task_id, status, result_json, error, updated_at)
+            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(task_id) DO UPDATE SET
+                status = excluded.status,
+                result_json = excluded.result_json,
+                error = excluded.error,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (task_id, status, result_json, error),
+        )
+        conn.commit()
+
+
+def load_task(task_id: str):
+    with sqlite3.connect(TASK_DB_PATH) as conn:
+        row = conn.execute(
+            "SELECT status, result_json, error FROM tasks WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    status, result_json, error = row
+    payload = {"status": status}
+    if result_json:
+        payload["result"] = json.loads(result_json)
+    if error:
+        payload["error"] = error
+    return payload
+
+
+def validate_uploaded_file(file: UploadFile, expected_prefix: str):
+    if not file.content_type or not file.content_type.startswith(expected_prefix):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported upload type. Expected a file with content type starting with '{expected_prefix}'.",
+        )
+
+
+def resolve_label_and_confidence(base_prediction: dict, analysis_label):
+    base_label = base_prediction["label"]
+    resolved_label = analysis_label or base_label
+    resolved_confidence = float(base_prediction["confidence"]) if resolved_label == base_label else None
+    return resolved_label, resolved_confidence
+
+
+init_task_db()
+
+def run_verification_task(task_id: str, text: str):
+    """Background worker to run the heavy ML pipeline."""
+    print(f"--- STARTING TASK {task_id} ---")
+    try:
+        save_task(task_id, "processing")
+        print(f"DEBUG: Processing verification for task {task_id}...")
+        data = process_full_verification(text)
+        print(f"DEBUG: Verification complete for task {task_id}. Updating status to completed.")
+        save_task(task_id, "completed", result=data)
+    except Exception as e:
+        import traceback
+        error_msg = traceback.format_exc()
+        print(f"!!! ERROR in background task {task_id} !!!")
+        print(error_msg)
+        save_task(task_id, "failed", error=str(e))
+    print(f"--- FINISHED TASK {task_id} ---")
+
+@app.post("/verify")
+async def verify_news(request: NewsRequest, background_tasks: BackgroundTasks):
+    task_id = str(uuid.uuid4())
+    save_task(task_id, "pending")
+    background_tasks.add_task(run_verification_task, task_id, request.text)
+    return {"task_id": task_id, "status": "processing"}
+
+@app.post("/verify-image")
+async def verify_image(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    validate_uploaded_file(file, "image/")
+    contents = await file.read()
+    try:
+        image = Image.open(io.BytesIO(contents))
+    except UnidentifiedImageError as exc:
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid image.") from exc
+    
+    # OCR is relatively fast, but let's keep it in the main flow to get the text
+    extracted_text = pytesseract.image_to_string(image).strip()
+    
+    if not extracted_text:
+        raise HTTPException(status_code=400, detail="No text detected in image.")
+        
+    task_id = str(uuid.uuid4())
+    save_task(task_id, "pending")
+    background_tasks.add_task(run_verification_task, task_id, extracted_text)
+    return {"task_id": task_id, "status": "processing"}
+
+@app.get("/task-status/{task_id}")
+async def get_task_status(task_id: str):
+    task = load_task(task_id)
+    if task is None:
+        return {"status": "failed", "error": "Task not found"}
+    return task
+
+def process_full_verification(text):
+    print(f"DEBUG: [Step 1] Classifying text...")
+    prediction = classify(text)
+    
+    print(f"DEBUG: [Step 2] Search check...")
+    if prediction["veracity"]["confidence"] < 0.6 or prediction["veracity"]["label"] == "unknown":
+        print(f"DEBUG: Low confidence, triggering live search...")
+        urls = search_news(text)
+        for url in urls:
+            art = scrape_article(url)
+            if art: 
+                print(f"DEBUG: Adding new evidence from {url}")
+                add_new_evidence(art)
+
+    print(f"DEBUG: [Step 3] RAG Retrieval...")
+    evidence = retrieve_fact(text)
+
+    print(f"DEBUG: [Step 4] LLM Analysis...")
+    from models.reasoning import analyze_claim_with_llm
+    analysis = analyze_claim_with_llm(text, evidence)
+
+    veracity_label, veracity_confidence = resolve_label_and_confidence(
+        prediction["veracity"], analysis.get("veracity")
+    )
+    toxicity_label, toxicity_confidence = resolve_label_and_confidence(
+        prediction["toxicity"], analysis.get("toxicity")
+    )
+
+    print(f"DEBUG: [Step 5] XAI Generation...")
+    try:
+        xai_attributions = explain_prediction(text, target_label=veracity_label)
+    except Exception as e:
+        print(f"DEBUG: XAI Calculation Failed: {e}")
+        xai_attributions = []
+
+    print(f"DEBUG: Verification steps complete.")
+    return {
+        "claim": text,
+        "veracity": {
+            "prediction": veracity_label,
+            "confidence": veracity_confidence
+        },
+        "toxicity": {
+            "prediction": toxicity_label,
+            "confidence": toxicity_confidence
+        },
+        "propaganda_anatomy": analysis.get("propaganda_anatomy", "No manipulation anatomy detected."),
+        "generated_reason": analysis.get("reason"),
+        "historical_context": analysis.get("historical_context"),
+        "evidence": evidence,
+        "xai_attributions": xai_attributions,
+        "xai_target_label": veracity_label
+    }
+
+import cv2
+import numpy as np
+from utils.feed_aggregator import get_live_feed
+
+@app.get("/feed")
+def fetch_intelligence_feed():
+    return get_live_feed()
+
+@app.post("/verify-video")
+async def verify_video(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    validate_uploaded_file(file, "video/")
+    # Create temporary file for video
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temp_video:
+        temp_video.write(await file.read())
+        video_path = temp_video.name
+
+    try:
+        # --- Step 1: Video OCR Extraction ---
+        cap = cv2.VideoCapture(video_path)
+        ocr_texts = []
+        count = 0
+        while cap.isOpened() and len(ocr_texts) < 10:
+            ret, frame = cap.read()
+            if not ret: break
+            # Extract a frame every 30 frames (approx 1 sec)
+            if count % 30 == 0:
+                pil_img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                text = pytesseract.image_to_string(pil_img).strip()
+                if text and text not in ocr_texts:
+                    ocr_texts.append(text)
+            count += 1
+        cap.release()
+        ocr_context = " ".join(ocr_texts)
+
+        # --- Step 2: Audio Extraction and Transcription ---
+        audio_path = video_path.replace(".mp4", ".mp3")
+        video_clip = VideoFileClip(video_path)
+        
+        spoken_transcript = ""
+        if video_clip.audio is not None:
+            print("DEBUG: Extracting audio for transcription...")
+            video_clip.audio.write_audiofile(audio_path, logger=None)
+            
+            # Transcribe using Faster-Whisper
+            segments, info = whisper_model.transcribe(audio_path, beam_size=5)
+            spoken_transcript = " ".join([segment.text for segment in segments]).strip()
+            
+            # Cleanup audio file immediately
+            if os.path.exists(audio_path):
+                os.remove(audio_path)
+        
+        video_clip.close()
+
+        # --- Step 3: Multimodal Context Combination ---
+        full_context = f"{ocr_context} {spoken_transcript}".strip()
+        print(f"DEBUG: OCR Context -> {ocr_context[:100]}...")
+        print(f"DEBUG: Spoken Context -> {spoken_transcript[:100]}...")
+
+        if not full_context:
+            return {"error": "No text or speech detected in video. SAMI requires context to analyze."}
+
+        # --- Step 4: Background Task handoff ---
+        task_id = str(uuid.uuid4())
+        save_task(task_id, "pending")
+        background_tasks.add_task(run_verification_task, task_id, full_context)
+        return {"task_id": task_id, "status": "processing"}
+
+    except Exception as e:
+        print(f"ERROR in /verify-video: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Video processing failed: {str(e)}") from e
+
+    finally:
+        # Cleanup temporary files
+        if os.path.exists(video_path):
+            os.remove(video_path)
+        audio_path = video_path.replace(".mp4", ".mp3")
+        if os.path.exists(audio_path):
+            os.remove(audio_path)
+
+@app.get("/trending")
+def get_trending():
+    data_path = Path(__file__).resolve().parent / "data" / "trending_propaganda.json"
+    if data_path.exists():
+        with open(data_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+@app.get("/archive")
+def get_archive():
+    meta_path = Path(__file__).resolve().parent / "data" / "fact_metadata.json"
+    if meta_path.exists():
+        with open(meta_path, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+            # Return last 20 ingested items to show "learning"
+            return metadata[-20:]
+    return []
+
+@app.get("/neural-stats")
+def get_neural_stats():
+    return {
+        "local_classifier": "XLm-Roberta (Active)",
+        "vector_engine": "FAISS L2-Flat",
+        "memory_count": 0, # Will be updated in system-status
+        "reranker": "Cross-Encoder MiniLM",
+        "reasoner": "Llama 3.3 (via Groq)",
+        "status": "Optimal"
+    }
+
+@app.get("/system-status")
+def system_status():
+    base_dir = Path(__file__).resolve().parent
+    data_dir = base_dir / "data"
+
+    index_path = data_dir / "fact_index.faiss"
+    meta_path = data_dir / "fact_metadata.json"
+
+    dataset_size = 0
+    index_size = 0
+
+    if meta_path.exists():
+        with open(meta_path, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+            dataset_size = len(metadata)
+
+    if index_path.exists():
+        index = faiss.read_index(str(index_path))
+        index_size = index.ntotal
+
+    return {
+        "system": "SAMI AI",
+        "model_status": "loaded (Multi-Label)",
+        "dataset_entries": dataset_size,
+        "faiss_vectors": index_size,
+        "api_status": "running"
+    }
