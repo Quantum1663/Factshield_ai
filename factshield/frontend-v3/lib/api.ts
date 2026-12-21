@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearSession, getToken, Session, SessionUser } from './session';
 
 // An empty NEXT_PUBLIC_API_URL means "same origin" (used when the backend serves the built frontend).
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
@@ -7,6 +8,54 @@ export const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 6000,
 });
+
+api.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) config.headers.set('Authorization', `Bearer ${token}`);
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    // An expired or revoked token: drop it so the visitor falls back to anonymous mode.
+    if (error?.response?.status === 401 && getToken() && !String(error.config?.url ?? '').startsWith('/auth/')) {
+      clearSession();
+    }
+    return Promise.reject(error);
+  }
+);
+
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const detail = error.response?.data?.detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') {
+      return detail[0].msg.replace(/^Value error, /, '');
+    }
+    if (!error.response) return "Can't reach the backend. Is it running?";
+  }
+  return fallback;
+}
+
+export interface AccountSummary extends SessionUser {
+  check_count: number;
+}
+
+export const register = async (name: string, email: string, password: string): Promise<Session> => {
+  const response = await api.post('/auth/register', { name, email, password });
+  return response.data;
+};
+
+export const login = async (email: string, password: string): Promise<Session> => {
+  const response = await api.post('/auth/login', { email, password });
+  return response.data;
+};
+
+export const getAccount = async (): Promise<AccountSummary> => {
+  const response = await api.get('/auth/me');
+  return response.data;
+};
 
 export interface FeedItem {
   id?: string;
@@ -384,12 +433,16 @@ export async function streamVerification(
   onEvent: (event: StreamEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(`${API_BASE_URL}/verify/stream`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers,
     body: JSON.stringify({ text }),
     signal,
   });
+  if (response.status === 401 && token) clearSession();
   if (!response.ok || !response.body) {
     let detail = `Request failed (${response.status})`;
     try {
