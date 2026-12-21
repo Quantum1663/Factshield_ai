@@ -2,6 +2,8 @@
 .venv/
 env/
 venv/
+.env
+!.env.example
 
 # AI Models & Heavy Data
 **/factshield_model/
@@ -12,8 +14,26 @@ venv/
 *.faiss
 *.pt
 
-# IDEs and Caches
+# Runtime data (created by the backend on startup)
+*.db
+*.sqlite
+*.sqlite3
+factshield/backend/data/tasks.db
+
+# Build output and scratch folders
+tmp/
+node_modules/
+.next/
+out/
+build/
+dist/
+*.log
+
+# IDEs, OS files and caches
 .idea/
+.vscode/
+.DS_Store
+Thumbs.db
 __pycache__/
 *.pyc
-.env
+.pytest_cache/
