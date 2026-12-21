@@ -6,12 +6,39 @@ FactShield AI, also referred to in the codebase as SAMI (Social Integrity System
 
 ```text
 factshield/
-  backend/    FastAPI API, ML pipeline, training scripts, tests
-  frontend/   CDN-based React frontend
-  .env        Runtime configuration for the backend
+  backend/              FastAPI API, ML pipeline, training scripts, tests
+  frontend-v3/          Next.js frontend (static export served by the backend)
+  docs/                 Project report, technical reference, user manual
+  presentation-output/  Final project presentation
+  .env.example          Template for the backend's runtime configuration
 ```
 
-Additional design notes live in [factshield/ARCHITECTURE.md](/C:/Users/ansar/PycharmProjects/Majorproject_2.0/factshield/ARCHITECTURE.md) and [PROJECT_OVERVIEW.md](/C:/Users/ansar/PycharmProjects/Majorproject_2.0/PROJECT_OVERVIEW.md).
+Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITECTURE.md) and [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md). More detail is in the [technical reference](factshield/docs/TECHNICAL_REFERENCE.md), the [user manual](factshield/docs/USER_MANUAL.md) and the [project report](factshield/docs/PROJECT_REPORT.md).
+
+## Demo
+
+![FactShield verification view on desktop](factshield/frontend-v3/verification-desktop.png)
+
+<details>
+<summary>Mobile view</summary>
+
+<img src="factshield/frontend-v3/verification-mobile.png" alt="FactShield verification view on mobile" width="320">
+
+</details>
+
+<!-- TODO: add a link to a hosted demo or a short screen recording (GIF/MP4) of a claim being verified end to end. -->
+
+## Results
+
+Pipeline ablation on the labeled evaluation set. Reproduce with `python evaluate_pipeline.py` from `factshield/backend` (the full pipeline needs `GROQ_API_KEY`).
+
+| Configuration | Accuracy | Precision | Recall | F1-Score |
+| :--- | :--- | :--- | :--- | :--- |
+| 1. Local classifier only | TBD | TBD | TBD | TBD |
+| 2. Classifier + local RAG | TBD | TBD | TBD | TBD |
+| 3. Full SAMI pipeline (classifier + RAG + LLM reasoning) | TBD | TBD | TBD | TBD |
+
+<!-- TODO: replace TBD with the numbers printed by evaluate_pipeline.py, and note the dataset and sample size used. -->
 
 ## Features
 
@@ -26,6 +53,7 @@ Additional design notes live in [factshield/ARCHITECTURE.md](/C:/Users/ansar/Pyc
 ## Prerequisites
 
 - Python 3.10+
+- Node.js 20+ and `npm` to build the frontend
 - `pip`
 - Tesseract OCR on your system `PATH` for image/video OCR
 - FFmpeg available for video workflows recommended
@@ -92,7 +120,15 @@ cd factshield/backend
 uvicorn app:app --reload
 ```
 
-The API serves the frontend entrypoint from `factshield/frontend/index.html`.
+The API serves the static export of the Next.js frontend from `factshield/frontend-v3/out/`. Build it once (Node.js 20+):
+
+```bash
+cd factshield/frontend-v3
+npm install
+npm run build
+```
+
+For frontend development with hot reload, run `npm run dev` in `factshield/frontend-v3` instead. It talks to the API at `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
 
 Once the backend is running, open:
 
@@ -110,4 +146,4 @@ pytest tests/ -v
 
 - CORS is currently open for development.
 - The in-memory cache and rate limiter reset on process restart.
-- The current frontend is a single-file React prototype loaded via CDN.
+- Runtime files such as `factshield/backend/data/tasks.db` are created on startup and are not committed.
