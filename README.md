@@ -227,7 +227,7 @@ Once the backend is running, open:
 
 ## Deploying
 
-`.github/workflows/deploy-cloudrun.yml` deploys to Google Cloud Run on every push to `main` (or when run by hand from the Actions tab). Cloud Build builds the same Dockerfile with the classifier, embedding models and a starter FAISS index baked in (`PREBUILD_MODELS=1`), so a cold start takes seconds rather than minutes. The service scales to zero when idle, which keeps demo traffic inside Cloud Run's free tier.
+`.github/workflows/deploy-cloudrun.yml` deploys to Google Cloud Run when run by hand from the Actions tab. Cloud Build builds the same Dockerfile with the classifier, embedding models and a starter FAISS index baked in (`PREBUILD_MODELS=1`), so a cold start takes seconds rather than minutes. The service scales to zero when idle, which keeps demo traffic inside Cloud Run's free tier.
 
 One-time setup in Google Cloud:
 
