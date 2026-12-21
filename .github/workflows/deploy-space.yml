@@ -12,10 +12,8 @@ name: Deploy to Hugging Face Spaces
 # Repository variable (optional):
 #   HF_SPACE_ID    defaults to quantum16663/factshield
 
+# Run by hand only: Docker Spaces need a Hugging Face PRO plan.
 on:
-  push:
-    branches: [main]
-    paths: ["factshield/**", ".github/workflows/deploy-space.yml"]
   workflow_dispatch:
 
 concurrency:

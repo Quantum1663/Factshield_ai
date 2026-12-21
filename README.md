@@ -19,8 +19,6 @@ Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITEC
 
 ## Demo
 
-**Live app:** [huggingface.co/spaces/quantum16663/factshield](https://huggingface.co/spaces/quantum16663/factshield) (free CPU hardware, so the first check after a quiet spell takes a minute while it wakes up).
-
 ![A FactShield fact-check report: verdict, evidence with citations, and Captum word attributions (sample data)](factshield/frontend-v3/verification-desktop.png)
 
 <details>
@@ -229,18 +227,24 @@ Once the backend is running, open:
 
 ## Deploying
 
-`.github/workflows/deploy-space.yml` publishes `factshield/` to a Hugging Face Docker Space on every push to `main` (or when run by hand from the Actions tab). The Space builds the same Dockerfile as `docker compose`, so the frontend and API are served from one URL.
+`.github/workflows/deploy-cloudrun.yml` deploys to Google Cloud Run on every push to `main` (or when run by hand from the Actions tab). Cloud Build builds the same Dockerfile with the classifier, embedding models and a starter FAISS index baked in (`PREBUILD_MODELS=1`), so a cold start takes seconds rather than minutes. The service scales to zero when idle, which keeps demo traffic inside Cloud Run's free tier.
 
-Add these repository secrets under Settings > Secrets and variables > Actions:
+One-time setup in Google Cloud:
+
+1. Create a project (with billing enabled) and note its project id.
+2. IAM & Admin > Service accounts > Create a service account with the roles Cloud Run Admin, Cloud Build Editor, Artifact Registry Admin, Service Account User, Storage Admin and Service Usage Admin. Create a JSON key for it.
+
+Then add these repository secrets under Settings > Secrets and variables > Actions:
 
 | Secret | Purpose |
 |---|---|
-| `HF_TOKEN` | Hugging Face token with write access (required) |
-| `GROQ_API_KEY` | Groq key for the AI agents, copied to the Space as a secret |
+| `GCP_SA_KEY` | The service account's JSON key (required) |
+| `GCP_PROJECT_ID` | The Google Cloud project id (required) |
+| `GROQ_API_KEY` | Groq key for the AI agents |
 | `JWT_SECRET` | Long random string so sign-ins survive restarts |
-| `DATABASE_URL` | Hosted Postgres (for example a free [Neon](https://neon.tech) database). Without it the Space uses SQLite, which is reset when the Space restarts |
+| `DATABASE_URL` | Hosted Postgres, for example a free [Neon](https://neon.tech) database. Without it, data is lost whenever the instance stops |
 
-The workflow creates the Space if it doesn't exist (default `quantum16663/factshield`, override with the `HF_SPACE_ID` repository variable) and points it at the trained classifier `quantum16663/factshield-xlmr`.
+The workflow prints the live URL in the run summary. A Hugging Face Spaces workflow (`deploy-space.yml`, run by hand) is kept for accounts with a PRO plan.
 
 ## Running Tests
 
