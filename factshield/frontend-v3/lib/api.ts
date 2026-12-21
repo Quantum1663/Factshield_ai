@@ -361,3 +361,64 @@ export const updateWorkspaceSetting = async (
   const response = await api.put<SettingControl>(`/workspace/settings/${settingId}`, payload);
   return response.data;
 };
+
+export type AgentName = "bias_analyst" | "prosecutor" | "defense" | "judge";
+
+export type StreamEvent =
+  | { type: "task"; task_id: string }
+  | { type: "stage"; stage: string; label: string }
+  | { type: "classifier"; prediction: { veracity: { label: string; confidence: number }; toxicity: { label: string; confidence: number }; model_available?: boolean } }
+  | { type: "evidence"; items: string[] }
+  | { type: "agent_start"; agent: AgentName }
+  | { type: "token"; agent: AgentName; text: string }
+  | { type: "agent_done"; agent: AgentName; text: string }
+  | { type: "result"; result: VerificationResult; cached?: boolean }
+  | { type: "error"; message: string };
+
+/**
+ * POST /verify/stream and call onEvent for each Server-Sent Event.
+ * Uses fetch rather than EventSource because the request is a POST.
+ */
+export async function streamVerification(
+  text: string,
+  onEvent: (event: StreamEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/verify/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ text }),
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const data = await response.json();
+      if (typeof data?.detail === "string") detail = data.detail;
+    } catch {
+      // Non-JSON error body; keep the status message.
+    }
+    throw new Error(detail);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const chunk = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const data = chunk
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data) onEvent(JSON.parse(data) as StreamEvent);
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+}

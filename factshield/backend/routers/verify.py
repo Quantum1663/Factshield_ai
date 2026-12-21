@@ -4,17 +4,19 @@ import io
 import tempfile
 import shutil
 from pathlib import Path
+import json
 from fastapi import APIRouter, File, UploadFile, BackgroundTasks, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from PIL import Image, UnidentifiedImageError
 import cv2
 import pytesseract
 
-from utils.cache_manager import rate_limiter
+from utils.cache_manager import rate_limiter, result_cache
 from utils.db_manager import save_task, load_task
 from utils.c2pa_checker import verify_c2pa_metadata
 from models.vision import analyze_image_with_vlm
-from services.verification_service import run_verification_task
+from services.verification_service import run_verification_task, process_full_verification_events
 
 # Try to import MoviePy
 try:
@@ -59,6 +61,49 @@ async def verify_news(request: NewsRequest, background_tasks: BackgroundTasks, r
     save_task(task_id, "pending")
     background_tasks.add_task(run_verification_task, task_id, text)
     return {"task_id": task_id, "status": "processing"}
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+
+
+@router.post("/verify/stream")
+def verify_news_stream(request: NewsRequest, req: Request):
+    """
+    Same pipeline as /verify, streamed as Server-Sent Events so the page can show
+    each stage, the evidence, and the reasoning agents' text as it is written.
+    The finished check is saved like any other task, so it appears in history.
+    """
+    client_ip = req.client.host if req.client else "unknown"
+    if not rate_limiter.is_allowed(client_ip):
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait before submitting again.")
+    text = normalize_claim_text(request.text)
+    task_id = str(uuid.uuid4())
+    save_task(task_id, "processing")
+
+    def events():
+        yield _sse({"type": "task", "task_id": task_id})
+        try:
+            cached = result_cache.get(text)
+            if cached:
+                save_task(task_id, "completed", result=cached)
+                yield _sse({"type": "result", "result": cached, "cached": True})
+                return
+            for event in process_full_verification_events(text):
+                if event["type"] == "result":
+                    result_cache.put(text, event["result"])
+                    save_task(task_id, "completed", result=event["result"])
+                yield _sse(event)
+        except Exception as e:
+            logger.exception(f"Streaming verification {task_id} failed")
+            save_task(task_id, "failed", error=str(e))
+            yield _sse({"type": "error", "message": "The check failed on the server."})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
 
 @router.post("/verify-image")
 async def verify_image(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
