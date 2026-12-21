@@ -1,0 +1,12 @@
+**/node_modules
+**/.next
+frontend-v3/out
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.env
+**/*.db
+tmp/
+presentation-output/
+docs/
+backend/factshield_model/

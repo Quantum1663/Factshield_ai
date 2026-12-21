@@ -1,7 +1,8 @@
 import logging
 import torch
 import numpy as np
-from models.classifier import model, tokenizer, CLASSES, VERACITY_INDICES, DEVICE
+from models import classifier as _clf
+from models.classifier import CLASSES, VERACITY_INDICES, DEVICE
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ def _token_starts_new_word(token):
 
 
 def _compute_token_scores(input_ids, attention_mask, token_type_ids, target_class_idx):
+    model, tokenizer = _clf.model, _clf.tokenizer
     with torch.no_grad():
         base_logits = model(
             input_ids,
@@ -82,6 +84,11 @@ def explain_prediction(text, target_label=None):
     Uses token occlusion for stable signed token attribution.
     Maps subword attributions back to whole words.
     """
+    if not _clf.load_classifier():
+        logger.info("Classifier unavailable; skipping token attribution.")
+        return []
+    model, tokenizer = _clf.model, _clf.tokenizer
+
     logger.info(f"Starting XAI Calculation for: {text[:50]}...")
     model.eval()
 
