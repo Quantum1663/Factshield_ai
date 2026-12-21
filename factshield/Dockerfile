@@ -42,6 +42,16 @@ RUN useradd --create-home --uid 1000 app \
     && chown -R app:app /app
 USER app
 
+# Optional: bake the models and a starter FAISS index into the image so a
+# fresh container is ready in seconds (used for Cloud Run, which scales to zero).
+# docker build --build-arg PREBUILD_MODELS=1 --build-arg FACTSHIELD_MODEL_ID=quantum16663/factshield-xlmr .
+ARG PREBUILD_MODELS=0
+ARG FACTSHIELD_MODEL_ID=""
+ENV FACTSHIELD_MODEL_ID=${FACTSHIELD_MODEL_ID}
+RUN if [ "$PREBUILD_MODELS" = "1" ]; then \
+      cd /app/backend && python -c "from models.classifier import load_classifier; from models.embeddings import get_embedding_model; from rag.retrieval import get_cross_encoder; load_classifier(); get_embedding_model(); get_cross_encoder(); from rebuild_db import rebuild_database; rebuild_database(limit=500)"; \
+    fi
+
 WORKDIR /app/backend
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

@@ -1,0 +1,99 @@
+name: Deploy to Google Cloud Run
+
+# Builds factshield/Dockerfile with Cloud Build and deploys it to Cloud Run.
+# One service serves the frontend and the API. It scales to zero when idle,
+# so light demo traffic normally stays inside Cloud Run's free tier.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   GCP_SA_KEY     required. JSON key of a service account with the roles
+#                  Cloud Run Admin, Cloud Build Editor, Artifact Registry Admin,
+#                  Service Account User, Storage Admin and
+#                  Service Usage Admin.
+#   GCP_PROJECT_ID required. The Google Cloud project id.
+#   GROQ_API_KEY   required for the AI agents.
+#   JWT_SECRET     recommended. Keeps people signed in across restarts.
+#   DATABASE_URL   recommended. Hosted Postgres (Neon). Without it, data is lost
+#                  whenever the instance stops.
+
+on:
+  push:
+    branches: [main]
+    paths: ["factshield/**", ".github/workflows/deploy-cloudrun.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloudrun
+  cancel-in-progress: true
+
+env:
+  SERVICE: factshield
+  REGION: us-east1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.GCP_SA_KEY != '' }}
+    steps:
+      - name: Skip when GCP_SA_KEY is not set
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::GCP_SA_KEY secret is not set, so nothing was deployed."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+      - uses: google-github-actions/auth@v2
+        if: env.HAS_KEY == 'true'
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: env.HAS_KEY == 'true'
+      - name: Build and deploy
+        if: env.HAS_KEY == 'true'
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          gcloud config set project "$PROJECT_ID"
+          gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+          # Values go through a YAML file so special characters in secrets survive.
+          python3 - <<'PY'
+          import json, os
+          env = {"FACTSHIELD_MODEL_ID": "quantum16663/factshield-xlmr"}
+          for key in ("GROQ_API_KEY", "JWT_SECRET", "DATABASE_URL"):
+              if os.environ.get(key, "").strip():
+                  env[key] = os.environ[key].strip()
+              else:
+                  print(f"::warning::{key} is not set as a GitHub secret.")
+          with open("/tmp/env.yaml", "w") as f:
+              for k, v in env.items():
+                  f.write(f"{k}: {json.dumps(v)}\n")
+          PY
+          # Build with the models and search index baked in, so cold starts are fast.
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/factshield/app:${GITHUB_SHA::7}"
+          gcloud artifacts repositories describe factshield --location "$REGION" >/dev/null 2>&1 || \
+            gcloud artifacts repositories create factshield --repository-format docker --location "$REGION"
+          cat > /tmp/cloudbuild.yaml <<YAML
+          steps:
+            - name: gcr.io/cloud-builders/docker
+              args: ["build", "--build-arg", "PREBUILD_MODELS=1", "--build-arg", "FACTSHIELD_MODEL_ID=quantum16663/factshield-xlmr", "-t", "$IMAGE", "."]
+          images: ["$IMAGE"]
+          options:
+            machineType: E2_HIGHCPU_8
+          timeout: 3600s
+          YAML
+          gcloud builds submit factshield --config /tmp/cloudbuild.yaml
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE" \
+            --region "$REGION" \
+            --port 8000 \
+            --memory 4Gi --cpu 2 \
+            --min-instances 0 --max-instances 1 \
+            --timeout 600 \
+            --cpu-boost \
+            --allow-unauthenticated \
+            --env-vars-file /tmp/env.yaml \
+            --quiet
+          url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')
+          echo "Deployed to $url"
+          echo "### Live at $url" >> "$GITHUB_STEP_SUMMARY"
