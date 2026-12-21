@@ -34,13 +34,29 @@ Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITEC
 
 ### Classifier (held-out test set)
 
-Produced by `training/train_multitask.py` and saved to `factshield_model/eval_results.json`, with a per-source and per-language breakdown.
+XLM-RoBERTa base fine-tuned for 2 epochs on 43,748 examples and tested on 14,343 examples it never saw. Produced by `training/train_multitask.py`; the full breakdown is in [`factshield/docs/results/classifier_eval_results.json`](factshield/docs/results/classifier_eval_results.json). The trained model is published at [huggingface.co/quantum16663/factshield-xlmr](https://huggingface.co/quantum16663/factshield-xlmr).
 
-| Task | Test examples | Accuracy | Precision | Recall | F1 | Macro F1 |
+**Fake-news detection (fake = positive class)**
+
+| Test slice | Examples | Accuracy | Precision | Recall | F1 | Macro F1 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Veracity, all sources (fake = positive) | TBD | TBD | TBD | TBD | TBD | TBD |
-| Veracity, Hindi only | TBD | TBD | TBD | TBD | TBD | TBD |
-| Toxicity (hate = positive) | TBD | TBD | TBD | TBD | TBD | TBD |
+| **All sources** | 11,973 | **0.888** | 0.897 | 0.793 | 0.842 | **0.877** |
+| English | 9,230 | 0.858 | 0.846 | 0.693 | 0.762 | 0.830 |
+| Hindi | 2,743 | 0.988 | 0.981 | 0.997 | 0.989 | 0.988 |
+| IFND (Indian news) | 3,993 | 0.963 | 0.956 | 0.929 | 0.942 | 0.958 |
+| FEVER | 3,996 | 0.829 | 0.808 | 0.566 | 0.665 | 0.775 |
+| LIAR (political statements) | 1,241 | 0.610 | 0.562 | 0.399 | 0.467 | 0.580 |
+
+**Hate-speech detection (hate = positive class)**
+
+| Test slice | Examples | Accuracy | Precision | Recall | F1 | Macro F1 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hate speech set | 2,370 | 0.759 | 0.745 | 0.667 | 0.704 | 0.750 |
+
+Notes:
+- LIAR is the hardest set: short political statements with no context, where text-only models typically score around 60 to 70% on the true/false split. This is where FactShield's retrieval and LLM reasoning stages are meant to add the most.
+- The Hindi and IFND scores are high partly because those sets contain style and topic cues that separate real from fake articles, so they likely overstate accuracy on new, unseen sources.
+- Recall on fake claims (0.79 overall) is lower than precision, so the classifier misses some fake claims rather than flagging real ones. The backend sends low-confidence claims to live search and the LLM.
 
 ### Full pipeline ablation
 
@@ -52,7 +68,7 @@ Reproduce with `python evaluate_pipeline.py` from `factshield/backend` (the full
 | 2. Classifier + local RAG | TBD | TBD | TBD | TBD |
 | 3. Full SAMI pipeline (classifier + RAG + LLM reasoning) | TBD | TBD | TBD | TBD |
 
-<!-- TODO: fill in from eval_results.json and evaluate_pipeline.py after the first training run. -->
+<!-- TODO: fill in from evaluate_pipeline.py with the trained model and a GROQ_API_KEY. -->
 
 ## Features
 
