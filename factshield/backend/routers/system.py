@@ -283,6 +283,8 @@ def build_report_record(task: dict) -> dict:
         "owner": report_meta.get("owner") or fallback_owner,
         "updated_at": investigation["updated_at"],
         "verdict": investigation["verdict"],
+        "veracity": investigation["veracity"],
+        "source_mode": investigation["source_mode"],
         "confidence": investigation["confidence"],
         "evidence_count": investigation["evidence_count"],
         "summary": investigation["summary"],

@@ -19,7 +19,7 @@ Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITEC
 
 ## Demo
 
-![FactShield verification view on desktop](factshield/frontend-v3/verification-desktop.png)
+![A FactShield fact-check report: verdict, evidence with citations, and Captum word attributions (sample data)](factshield/frontend-v3/verification-desktop.png)
 
 <details>
 <summary>Mobile view</summary>
