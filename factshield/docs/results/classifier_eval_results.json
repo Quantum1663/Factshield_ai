@@ -1,0 +1,115 @@
+{
+  "base_model": "xlm-roberta-base",
+  "epochs": 2,
+  "batch_size": 32,
+  "learning_rate": 2e-05,
+  "max_length": 128,
+  "train_size": 43748,
+  "validation_size": 7873,
+  "test_size": 14343,
+  "best_validation_veracity_macro_f1": 0.8822,
+  "test": {
+    "language:en": {
+      "veracity (fake = positive)": {
+        "n": 9230,
+        "accuracy": 0.8576,
+        "precision": 0.8462,
+        "recall": 0.6927,
+        "f1": 0.7618,
+        "macro_f1": 0.8301
+      },
+      "toxicity (hate = positive)": {
+        "n": 2370,
+        "accuracy": 0.7591,
+        "precision": 0.7451,
+        "recall": 0.6667,
+        "f1": 0.7037,
+        "macro_f1": 0.7503
+      }
+    },
+    "language:hi": {
+      "veracity (fake = positive)": {
+        "n": 2743,
+        "accuracy": 0.988,
+        "precision": 0.9807,
+        "recall": 0.9973,
+        "f1": 0.989,
+        "macro_f1": 0.9879
+      },
+      "toxicity (hate = positive)": null
+    },
+    "overall": {
+      "veracity (fake = positive)": {
+        "n": 11973,
+        "accuracy": 0.8875,
+        "precision": 0.897,
+        "recall": 0.7926,
+        "f1": 0.8416,
+        "macro_f1": 0.8772
+      },
+      "toxicity (hate = positive)": {
+        "n": 2370,
+        "accuracy": 0.7591,
+        "precision": 0.7451,
+        "recall": 0.6667,
+        "f1": 0.7037,
+        "macro_f1": 0.7503
+      }
+    },
+    "source:fever": {
+      "veracity (fake = positive)": {
+        "n": 3996,
+        "accuracy": 0.8293,
+        "precision": 0.8081,
+        "recall": 0.5655,
+        "f1": 0.6654,
+        "macro_f1": 0.7754
+      },
+      "toxicity (hate = positive)": null
+    },
+    "source:hate_speech": {
+      "veracity (fake = positive)": null,
+      "toxicity (hate = positive)": {
+        "n": 2370,
+        "accuracy": 0.7591,
+        "precision": 0.7451,
+        "recall": 0.6667,
+        "f1": 0.7037,
+        "macro_f1": 0.7503
+      }
+    },
+    "source:hindi_fake_news": {
+      "veracity (fake = positive)": {
+        "n": 2743,
+        "accuracy": 0.988,
+        "precision": 0.9807,
+        "recall": 0.9973,
+        "f1": 0.989,
+        "macro_f1": 0.9879
+      },
+      "toxicity (hate = positive)": null
+    },
+    "source:ifnd": {
+      "veracity (fake = positive)": {
+        "n": 3993,
+        "accuracy": 0.9629,
+        "precision": 0.9558,
+        "recall": 0.9294,
+        "f1": 0.9424,
+        "macro_f1": 0.9575
+      },
+      "toxicity (hate = positive)": null
+    },
+    "source:liar": {
+      "veracity (fake = positive)": {
+        "n": 1241,
+        "accuracy": 0.61,
+        "precision": 0.5623,
+        "recall": 0.3992,
+        "f1": 0.467,
+        "macro_f1": 0.5797
+      },
+      "toxicity (hate = positive)": null
+    }
+  }
+}
