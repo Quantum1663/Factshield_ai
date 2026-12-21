@@ -1,0 +1,22 @@
+services:
+  factshield:
+    build: .
+    image: factshield-ai:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Same-origin by default; add your own domain here when deploying.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+    volumes:
+      # Keeps task history, the FAISS index and downloaded models between restarts.
+      - factshield-data:/app/backend/data
+      - hf-cache:/app/.cache/huggingface
+      # If you have a trained classifier locally, uncomment to mount it:
+      # - ./backend/factshield_model:/app/backend/factshield_model:ro
+    restart: unless-stopped
+
+volumes:
+  factshield-data:
+  hf-cache:

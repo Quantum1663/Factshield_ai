@@ -1,5 +1,7 @@
 # FactShield AI (SAMI)
 
+[![CI](https://github.com/Quantum1663/Factshield_ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Quantum1663/Factshield_ai/actions/workflows/ci.yml)
+
 FactShield AI, also referred to in the codebase as SAMI (Social Integrity System), is an AI-assisted fact-checking and propaganda detection platform. It combines a local XLM-Roberta classifier, retrieval-augmented generation (RAG), Groq-hosted LLM reasoning, and explainable AI to analyze text, images, and videos.
 
 ## Repository Layout
@@ -50,6 +52,18 @@ Pipeline ablation on the labeled evaluation set. Reproduce with `python evaluate
 - OCR plus transcription support for videos
 - Background task tracking with SQLite
 
+## Quick Start With Docker
+
+The fastest way to run everything (backend, AI pipeline and the built frontend) is Docker:
+
+```bash
+cd factshield
+cp .env.example .env      # then set GROQ_API_KEY in .env
+docker compose up --build
+```
+
+Open [http://localhost:8000](http://localhost:8000). The first start downloads the embedding models and builds a starter FAISS index, which takes a few minutes. Task history, the index and downloaded models are kept in Docker volumes between restarts.
+
 ## Prerequisites
 
 - Python 3.10+
@@ -57,7 +71,7 @@ Pipeline ablation on the labeled evaluation set. Reproduce with `python evaluate
 - `pip`
 - Tesseract OCR on your system `PATH` for image/video OCR
 - FFmpeg available for video workflows recommended
-- A trained classifier stored at `factshield/backend/factshield_model/`
+- Optional: a trained classifier in `factshield/backend/factshield_model/` (see below)
 - A Groq API key for the reasoning stage
 
 ## Setup
@@ -82,11 +96,17 @@ Copy-Item factshield\.env.example factshield\.env
 ```
 
 4. Fill in `GROQ_API_KEY` in `factshield/.env`.
-5. Ensure the trained classifier artifacts exist in `factshield/backend/factshield_model/`.
+5. Optional: put the trained classifier in `factshield/backend/factshield_model/`.
 
 ## Required Model Files
 
-The backend exits during startup if the fine-tuned classifier is missing. The expected location is:
+The backend loads the fine-tuned classifier from the first of these that exists:
+
+1. The folder in `FACTSHIELD_MODEL_PATH`
+2. `factshield/backend/factshield_model/`
+3. The Hugging Face Hub repo in `FACTSHIELD_MODEL_ID`
+
+If none is available, the backend still starts and runs in retrieval + LLM-only mode: verdicts come from evidence retrieval and LLaMA reasoning, and token attributions are skipped. `/neural-stats` reports `classifier_available: false` in that case. The default location is:
 
 ```text
 factshield/backend/factshield_model/
@@ -110,6 +130,10 @@ The backend reads configuration from `factshield/.env`.
 | `GROQ_API_KEY` | Yes for LLM reasoning | API key used by `models/reasoning.py` |
 | `WHISPER_DEVICE` | No | Faster-Whisper device, defaults to `cpu` |
 | `WHISPER_COMPUTE_TYPE` | No | Faster-Whisper compute type, defaults to `int8` |
+| `GROQ_VISION_MODEL` | No | Groq vision model for image analysis |
+| `FACTSHIELD_MODEL_PATH` | No | Folder containing the fine-tuned classifier |
+| `FACTSHIELD_MODEL_ID` | No | Hugging Face Hub repo id to download the classifier from |
+| `CORS_ORIGINS` | No | Comma-separated origins allowed to call the API |
 
 ## Running The App
 
@@ -141,6 +165,8 @@ Once the backend is running, open:
 cd factshield/backend
 pytest tests/ -v
 ```
+
+The retrieval tests need a FAISS index. Build a small one first with `python -c "from rebuild_db import rebuild_database; rebuild_database(limit=100)"`. CI runs the same steps on every push and pull request (see `.github/workflows/ci.yml`), plus a frontend lint and build.
 
 ## Notes
 
