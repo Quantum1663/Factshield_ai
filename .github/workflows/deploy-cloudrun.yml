@@ -15,10 +15,8 @@ name: Deploy to Google Cloud Run
 #   DATABASE_URL   recommended. Hosted Postgres (Neon). Without it, data is lost
 #                  whenever the instance stops.
 
+# Run by hand from the Actions tab once the Google Cloud project has billing.
 on:
-  push:
-    branches: [main]
-    paths: ["factshield/**", ".github/workflows/deploy-cloudrun.yml"]
   workflow_dispatch:
 
 concurrency:
