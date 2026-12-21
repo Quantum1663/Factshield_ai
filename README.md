@@ -19,6 +19,8 @@ Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITEC
 
 ## Demo
 
+**Live app:** [huggingface.co/spaces/quantum16663/factshield](https://huggingface.co/spaces/quantum16663/factshield) (free CPU hardware, so the first check after a quiet spell takes a minute while it wakes up).
+
 ![A FactShield fact-check report: verdict, evidence with citations, and Captum word attributions (sample data)](factshield/frontend-v3/verification-desktop.png)
 
 <details>
@@ -28,7 +30,7 @@ Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITEC
 
 </details>
 
-<!-- TODO: add a link to a hosted demo or a short screen recording (GIF/MP4) of a claim being verified end to end. -->
+<!-- TODO: add a short screen recording (GIF/MP4) of a claim being verified end to end. -->
 
 ## Results
 
@@ -224,6 +226,21 @@ Once the backend is running, open:
 
 - [http://127.0.0.1:8000](http://127.0.0.1:8000)
 - [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+
+## Deploying
+
+`.github/workflows/deploy-space.yml` publishes `factshield/` to a Hugging Face Docker Space on every push to `main` (or when run by hand from the Actions tab). The Space builds the same Dockerfile as `docker compose`, so the frontend and API are served from one URL.
+
+Add these repository secrets under Settings > Secrets and variables > Actions:
+
+| Secret | Purpose |
+|---|---|
+| `HF_TOKEN` | Hugging Face token with write access (required) |
+| `GROQ_API_KEY` | Groq key for the AI agents, copied to the Space as a secret |
+| `JWT_SECRET` | Long random string so sign-ins survive restarts |
+| `DATABASE_URL` | Hosted Postgres (for example a free [Neon](https://neon.tech) database). Without it the Space uses SQLite, which is reset when the Space restarts |
+
+The workflow creates the Space if it doesn't exist (default `quantum16663/factshield`, override with the `HF_SPACE_ID` repository variable) and points it at the trained classifier `quantum16663/factshield-xlmr`.
 
 ## Running Tests
 

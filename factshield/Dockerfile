@@ -35,6 +35,13 @@ COPY --from=frontend /app/frontend-v3/out ./frontend-v3/out
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+# Run as an unprivileged user (uid 1000, which Hugging Face Spaces also expects)
+# that owns the folders the app writes to: the database, FAISS index and model cache.
+RUN useradd --create-home --uid 1000 app \
+    && mkdir -p /app/backend/data /app/.cache/huggingface \
+    && chown -R app:app /app
+USER app
+
 WORKDIR /app/backend
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
