@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { EvidenceGraph } from "@/components/EvidenceGraph";
+import { WithCitations } from "@/components/report/Citations";
 import type { VerificationResult, XaiAttribution } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
@@ -66,7 +67,13 @@ export function VerdictReport({ result, meta, actions }: Props) {
         <div className="min-w-0 px-6 py-8 sm:px-10">
           <Section title="What we found">
             <div className="prose-report max-w-3xl font-serif text-lg leading-relaxed text-ink">
-              <p>{reason || "No written explanation was returned for this check."}</p>
+              <p>
+                {reason ? (
+                  <WithCitations text={reason} evidenceCount={result.evidence?.length || 0} />
+                ) : (
+                  "No written explanation was returned for this check."
+                )}
+              </p>
               {result.historical_context && <p className="text-ink-soft">{result.historical_context}</p>}
             </div>
           </Section>
@@ -93,7 +100,7 @@ export function VerdictReport({ result, meta, actions }: Props) {
                   const evidence = parseEvidence(entry);
                   const citation = citationByIndex.get(index);
                   return (
-                    <li key={index} id={`evidence-${index + 1}`} className="grid grid-cols-[2rem_minmax(0,1fr)] gap-2">
+                    <li key={index} id={`evidence-${index + 1}`} className="grid scroll-mt-6 grid-cols-[2rem_minmax(0,1fr)] gap-2 target:bg-highlight">
                       <span className="font-mono text-sm text-muted">[{index + 1}]</span>
                       <div>
                         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
@@ -256,7 +263,9 @@ function DebateTrace({ result }: { result: VerificationResult }) {
               <span className="font-mono text-xs text-muted group-open:hidden">Show</span>
               <span className="hidden font-mono text-xs text-muted group-open:inline">Hide</span>
             </summary>
-            <p className="mt-3 whitespace-pre-line leading-relaxed text-ink-soft">{cleanModelText(stage.body)}</p>
+            <p className="mt-3 whitespace-pre-line leading-relaxed text-ink-soft">
+              <WithCitations text={stage.body || ""} evidenceCount={result.evidence?.length || 0} />
+            </p>
           </details>
         ))}
       </div>

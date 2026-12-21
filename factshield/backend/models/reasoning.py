@@ -62,10 +62,56 @@ def _sanitize_for_prompt(text):
     return text.strip()
 
 
-def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=None):
+def _stream_agent(client, model_name, agent, prompt, max_tokens):
+    """Stream one agent's answer, yielding token events; returns the full text."""
+    yield {"type": "agent_start", "agent": agent}
+    parts = []
+    stream = client.chat.completions.create(
+        model=model_name,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.2,
+        max_tokens=max_tokens,
+        stream=True,
+    )
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content if chunk.choices else None
+        if delta:
+            parts.append(delta)
+            yield {"type": "token", "agent": agent, "text": delta}
+    text = "".join(parts)
+    yield {"type": "agent_done", "agent": agent, "text": text}
+    return text
+
+
+def _normalize_citations(citations, evidence_count):
+    """Accept {"number": n} (1-based, what the prompt asks for) or legacy {"index": i}."""
+    normalized = []
+    for item in citations or []:
+        if not isinstance(item, dict):
+            continue
+        if "number" in item:
+            index = int(item.get("number", 0)) - 1
+        else:
+            index = int(item.get("index", -1))
+        if 0 <= index < evidence_count:
+            normalized.append({
+                "index": index,
+                "relation": str(item.get("relation", "mentions")).lower(),
+                "confidence": float(item.get("confidence", 0.5) or 0.0),
+            })
+    return normalized
+
+
+def analyze_claim_events(claim, evidence_list, vlm_context=None, c2pa_data=None):
     """
     Multi-Agent Consensus Engine: Bias Analyst -> Prosecutor vs Defense -> Judge.
-    Uses sequential reasoning to deconstruct complex propaganda with a focus on logical fallacies.
+
+    A generator so callers can stream the debate as it is written. It yields:
+      {"type": "agent_start", "agent": name}
+      {"type": "token", "agent": name, "text": delta}
+      {"type": "agent_done", "agent": name, "text": full_text}
+      {"type": "analysis", "analysis": {...}}   # always last
+    Evidence is shown to the agents numbered [1], [2], [3] and they cite it that way.
     """
     safe_claim = _sanitize_for_prompt(claim)
     safe_evidence = [_sanitize_for_prompt(str(e)) for e in (evidence_list[:3] if evidence_list else [])]
@@ -77,7 +123,10 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
     if vlm_context:
         context_parts.append(f"[Visual Context Analysis]: {vlm_context}")
     if safe_evidence:
-        context_parts.append("[Textual Evidence]:\n" + "\n".join(safe_evidence))
+        context_parts.append(
+            "[Textual Evidence] (cite as [1], [2], ...):\n"
+            + "\n".join(f"[{i + 1}] {item}" for i, item in enumerate(safe_evidence))
+        )
 
     context = "\n\n".join(context_parts) if context_parts else "No external evidence or context available."
     model_name = "llama-3.3-70b-versatile"
@@ -95,13 +144,7 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
 
         Provide a concise report listing any detected fallacies and how they are used in the claim. If none, state 'None detected'.
         """
-        b_res = client.chat.completions.create(
-            model=model_name,
-            messages=[{"role": "user", "content": bias_prompt}],
-            temperature=0.2,
-            max_tokens=300
-        )
-        bias_report = b_res.choices[0].message.content
+        bias_report = yield from _stream_agent(client, model_name, "bias_analyst", bias_prompt, 300)
 
         # --- AGENT 2: THE PROSECUTOR ---
         prosecutor_prompt = f"""
@@ -113,16 +156,10 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
         Bias Analyst Report: {bias_report}
         Claim to Analyze: "{safe_claim}"
 
-        Provide a sharp, evidence-based argument debunking the claim.
+        Provide a sharp, evidence-based argument debunking the claim. Cite evidence by its number, e.g. [1].
         """
 
-        p_res = client.chat.completions.create(
-            model=model_name,
-            messages=[{"role": "user", "content": prosecutor_prompt}],
-            temperature=0.2,
-            max_tokens=400
-        )
-        prosecutor_argument = p_res.choices[0].message.content
+        prosecutor_argument = yield from _stream_agent(client, model_name, "prosecutor", prosecutor_prompt, 400)
 
         # --- AGENT 3: THE DEFENSE ---
         defense_prompt = f"""
@@ -135,16 +172,10 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
         Context Evidence: {context}
         Claim to Analyze: "{safe_claim}"
 
-        Provide a nuanced counter-argument.
+        Provide a nuanced counter-argument. Cite evidence by its number, e.g. [2].
         """
 
-        d_res = client.chat.completions.create(
-            model=model_name,
-            messages=[{"role": "user", "content": defense_prompt}],
-            temperature=0.2,
-            max_tokens=400
-        )
-        defense_argument = d_res.choices[0].message.content
+        defense_argument = yield from _stream_agent(client, model_name, "defense", defense_prompt, 400)
 
         # --- AGENT 4: THE JUDGE ---
         judge_prompt = f"""
@@ -163,7 +194,7 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
         2. Classification: Veracity ('real', 'fake', 'misleading') and Toxicity ('hate', 'safe').
         3. Propaganda Anatomy: A detailed paragraph explicitly explaining how specific words in the claim execute manipulation tactics.
         4. Detected Fallacies: Extract a list of the main logical fallacies identified (e.g., ["Strawman", "Appeal to Emotion"]).
-        5. Evidence Citations: Select up to 3 strongest evidence items by index from the textual evidence list and label each as supports, refutes, or mentions with a confidence from 0.0 to 1.0.
+        5. Evidence Citations: Select up to 3 strongest evidence items by their number ([1], [2], [3]) and label each as supports, refutes, or mentions with a confidence from 0.0 to 1.0.
         6. Graph Relations: List up to 6 graph hints using ONLY these exact formats:
            - "Claim supports Evidence[0]"
            - "Claim refutes Evidence[1]"
@@ -171,8 +202,9 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
            - "Entity: Amit Shah supports Evidence[0]"
            - "Entity: Amit Shah refutes Evidence[1]"
            - "Entity: Amit Shah mentions Evidence[2]"
+           Here Evidence[0] is evidence [1], Evidence[1] is [2], and so on.
            Do not mention prosecutors, judges, arguments, or any source other than Claim / Entity and Evidence[index].
-        7. Explanation: Provide a concise, one-sentence explanation for the final verdict.
+        7. Explanation: Explain the verdict in one or two plain sentences for a general reader, citing the evidence numbers you rely on, e.g. "The RBI denied this [1]."
 
         Respond ONLY with a valid JSON object matching this schema:
         {{
@@ -182,7 +214,7 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
           "propaganda_anatomy": "Detailed paragraph analyzing the claim's tactical structure...",
           "detected_fallacies": ["Fallacy1", "Fallacy2"],
           "evidence_citations": [
-            {{"index": 0, "relation": "supports" | "refutes" | "mentions", "confidence": 0.0}}
+            {{"number": 1, "relation": "supports" | "refutes" | "mentions", "confidence": 0.0}}
           ],
           "graph_relations": ["Claim refutes Evidence[1]"],
           "reason": "One sentence final decision...",
@@ -190,6 +222,7 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
         }}
         """
 
+        yield {"type": "agent_start", "agent": "judge"}
         j_res = client.chat.completions.create(
             model=model_name,
             messages=[{"role": "user", "content": judge_prompt}],
@@ -205,8 +238,7 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
         res["reason"] = f"[{nli.upper()}] {res.get('reason')}"
         if "detected_fallacies" not in res:
             res["detected_fallacies"] = []
-        if "evidence_citations" not in res:
-            res["evidence_citations"] = []
+        res["evidence_citations"] = _normalize_citations(res.get("evidence_citations"), len(safe_evidence))
         if "graph_relations" not in res:
             res["graph_relations"] = []
         res["debate_trace"] = {
@@ -221,8 +253,8 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
             "evidence_count": len(safe_evidence),
         }
         res["llm_status"] = "ok"
-
-        return res
+        yield {"type": "agent_done", "agent": "judge", "text": res.get("reason", "")}
+        yield {"type": "analysis", "analysis": res}
 
     except Exception as e:
         error_text = str(e)
@@ -235,14 +267,26 @@ def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=Non
                 message = f"{message} Try again in about {retry_after}."
             result = _error_result(message, vlm_context=vlm_context, c2pa_data=c2pa_data, safe_evidence=safe_evidence)
             result["llm_status"] = "rate_limited"
-            return result
+            yield {"type": "analysis", "analysis": result}
+            return
 
-        return _error_result(
+        yield {"type": "analysis", "analysis": _error_result(
             "Consensus pipeline failed to reach a verdict.",
             vlm_context=vlm_context,
             c2pa_data=c2pa_data,
             safe_evidence=safe_evidence,
-        )
+        )}
+
+
+def analyze_claim_with_llm(claim, evidence_list, vlm_context=None, c2pa_data=None):
+    """Run the consensus engine to completion and return the final analysis."""
+    analysis = None
+    for event in analyze_claim_events(claim, evidence_list, vlm_context=vlm_context, c2pa_data=c2pa_data):
+        if event["type"] == "analysis":
+            analysis = event["analysis"]
+    return analysis
+
+
 
 
 # Legacy stubs for compatibility

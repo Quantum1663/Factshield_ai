@@ -52,11 +52,28 @@ def build_fallback_analysis(prediction: dict, evidence: list[str], analysis: dic
     }
 
 def process_full_verification(text, vlm_context=None, c2pa_data=None):
+    """Run the whole pipeline and return the final result dict."""
+    result = None
+    for event in process_full_verification_events(text, vlm_context, c2pa_data):
+        if event["type"] == "result":
+            result = event["result"]
+    return result
+
+
+def process_full_verification_events(text, vlm_context=None, c2pa_data=None):
+    """
+    The verification pipeline as a stream of events, so the UI can show each
+    stage and the reasoning agents' text as it is produced. Event types:
+      stage, classifier, evidence, agent_start, token, agent_done, result (last).
+    """
+    yield {"type": "stage", "stage": "classify", "label": "Classifying the claim"}
     logger.info(f"Step 1: Classifying text...")
     prediction = classify(text)
+    yield {"type": "classifier", "prediction": prediction}
 
     logger.info(f"Step 2: Search check...")
     if prediction["veracity"]["confidence"] < 0.6 or prediction["veracity"]["label"] == "unknown":
+        yield {"type": "stage", "stage": "live_search", "label": "Searching live news"}
         logger.info(f"Low confidence, triggering live search...")
         urls = search_news(text)
         for url in urls:
@@ -65,12 +82,20 @@ def process_full_verification(text, vlm_context=None, c2pa_data=None):
                 logger.info(f"Adding new evidence from {url}")
                 add_new_evidence(art)
 
+    yield {"type": "stage", "stage": "retrieve", "label": "Finding evidence"}
     logger.info(f"Step 3: RAG Retrieval...")
     evidence = retrieve_fact(text)
+    yield {"type": "evidence", "items": evidence}
 
+    yield {"type": "stage", "stage": "reason", "label": "Reasoning panel is deliberating"}
     logger.info(f"Step 4: LLM Analysis...")
-    from models.reasoning import analyze_claim_with_llm
-    analysis = analyze_claim_with_llm(text, evidence, vlm_context=vlm_context, c2pa_data=c2pa_data)
+    from models.reasoning import analyze_claim_events
+    analysis = None
+    for event in analyze_claim_events(text, evidence, vlm_context=vlm_context, c2pa_data=c2pa_data):
+        if event["type"] == "analysis":
+            analysis = event["analysis"]
+        else:
+            yield event
     if analysis.get("llm_status") != "ok":
         logger.warning("LLM reasoning unavailable; using classifier/RAG fallback response.")
         analysis = build_fallback_analysis(prediction, evidence, analysis)
@@ -82,6 +107,7 @@ def process_full_verification(text, vlm_context=None, c2pa_data=None):
         prediction["toxicity"], analysis.get("toxicity")
     )
 
+    yield {"type": "stage", "stage": "explain", "label": "Explaining the result"}
     logger.info(f"Step 5: XAI Generation...")
     try:
         xai_attributions = explain_prediction(text, target_label=veracity_label)
@@ -106,7 +132,7 @@ def process_full_verification(text, vlm_context=None, c2pa_data=None):
     else:
         display_claim = text
 
-    return {
+    yield {"type": "result", "result": {
         "claim": display_claim,
         "verdict": analysis.get("verdict", "Neutral"),
         "veracity": {
@@ -142,7 +168,7 @@ def process_full_verification(text, vlm_context=None, c2pa_data=None):
         "knowledge_graph": knowledge_graph,
         "xai_attributions": xai_attributions,
         "xai_target_label": veracity_label
-    }
+    }}
 
 def run_verification_task(task_id: str, text: str, vlm_context: str = None, c2pa_data: dict = None):
     """Background worker to run the heavy ML pipeline with caching."""

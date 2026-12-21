@@ -128,3 +128,43 @@ class TestCaching:
 
     def test_cache_returns_none_for_unknown(self):
         assert result_cache.get("never seen this claim") is None
+
+
+class TestVerifyStream:
+    def _fake_events(self, text, vlm_context=None, c2pa_data=None):
+        yield {"type": "stage", "stage": "classify", "label": "Classifying the claim"}
+        yield {"type": "token", "agent": "prosecutor", "text": "False "}
+        yield {"type": "result", "result": {"claim": text, "verdict": "Refutes"}}
+
+    def _parse(self, body):
+        return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
+
+    def test_stream_emits_task_tokens_and_result(self, client):
+        from unittest.mock import patch
+        with patch("routers.verify.process_full_verification_events", self._fake_events):
+            r = client.post("/verify/stream", json={"text": "Streaming test claim text"})
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        events = self._parse(r.text)
+        assert events[0]["type"] == "task"
+        assert [e["type"] for e in events[1:]] == ["stage", "token", "result"]
+
+        status = client.get(f"/task-status/{events[0]['task_id']}").json()
+        assert status["status"] == "completed"
+        assert status["result"]["verdict"] == "Refutes"
+
+    def test_stream_reports_pipeline_errors(self, client):
+        from unittest.mock import patch
+
+        def broken(text, vlm_context=None, c2pa_data=None):
+            yield {"type": "stage", "stage": "classify", "label": "x"}
+            raise RuntimeError("boom")
+
+        with patch("routers.verify.process_full_verification_events", broken):
+            r = client.post("/verify/stream", json={"text": "Another streaming claim"})
+        events = self._parse(r.text)
+        assert events[-1]["type"] == "error"
+
+    def test_stream_rejects_tiny_claim(self, client):
+        r = client.post("/verify/stream", json={"text": "hi"})
+        assert r.status_code == 400
