@@ -1,0 +1,81 @@
+name: Deploy to Hugging Face Spaces
+
+# Publishes factshield/ as a Docker Space. The Space builds the image itself
+# (frontend + backend in one container) and serves it on port 8000.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   HF_TOKEN       required. A Hugging Face token with write access.
+#   GROQ_API_KEY   required for the AI agents. Copied to the Space as a secret.
+#   JWT_SECRET     recommended. Keeps people signed in across restarts.
+#   DATABASE_URL   recommended. A hosted Postgres URL (e.g. Neon). Without it the
+#                  Space uses SQLite, which is wiped whenever the Space restarts.
+# Repository variable (optional):
+#   HF_SPACE_ID    defaults to quantum16663/factshield
+
+on:
+  push:
+    branches: [main]
+    paths: ["factshield/**", ".github/workflows/deploy-space.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-space
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SPACE_ID: ${{ vars.HF_SPACE_ID || 'quantum16663/factshield' }}
+    steps:
+      - name: Skip when HF_TOKEN is not set
+        if: env.HF_TOKEN == ''
+        run: echo "::notice::HF_TOKEN secret is not set, so nothing was deployed."
+      - uses: actions/checkout@v4
+        if: env.HF_TOKEN != ''
+      - uses: actions/setup-python@v5
+        if: env.HF_TOKEN != ''
+        with:
+          python-version: "3.11"
+      - name: Stage the Space files
+        if: env.HF_TOKEN != ''
+        run: |
+          mkdir -p /tmp/space
+          rsync -a --exclude docs --exclude presentation-output --exclude deploy \
+            --exclude '*.png' --exclude node_modules --exclude .next --exclude out \
+            factshield/ /tmp/space/
+          cp factshield/deploy/huggingface/README.md /tmp/space/README.md
+      - name: Create the Space, set its secrets and upload
+        if: env.HF_TOKEN != ''
+        run: |
+          pip install --quiet "huggingface_hub>=0.25"
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          space = os.environ["SPACE_ID"]
+          api.create_repo(space, repo_type="space", space_sdk="docker", exist_ok=True)
+
+          for key in ("GROQ_API_KEY", "JWT_SECRET", "DATABASE_URL"):
+              value = os.environ.get(key, "").strip()
+              if value:
+                  api.add_space_secret(space, key, value)
+                  print(f"Set Space secret {key}")
+              else:
+                  print(f"::warning::{key} is not set as a GitHub secret; the Space keeps its current value, if any.")
+          api.add_space_variable(space, "FACTSHIELD_MODEL_ID", "quantum16663/factshield-xlmr")
+
+          api.upload_folder(
+              folder_path="/tmp/space",
+              repo_id=space,
+              repo_type="space",
+              delete_patterns="*",
+              commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]} from GitHub",
+          )
+          print(f"Deployed to https://huggingface.co/spaces/{space}")
+          PY
