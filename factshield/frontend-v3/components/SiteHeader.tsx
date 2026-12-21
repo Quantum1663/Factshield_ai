@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getNeuralStats, NeuralStats } from "@/lib/api";
+import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -23,6 +24,7 @@ export function SiteHeader() {
   const pathname = usePathname() || "/";
   const [stats, setStats] = useState<NeuralStats | null>(null);
   const [offline, setOffline] = useState(false);
+  const session = useSession();
 
   useEffect(() => {
     getNeuralStats()
@@ -51,14 +53,26 @@ export function SiteHeader() {
           </div>
         </Link>
 
-        <div className="flex items-center gap-2 font-mono text-[11px] text-muted" title={stats?.retrieval_message || ""}>
-          <span
+        <div className="flex items-center gap-5">
+          <div className="flex items-center gap-2 font-mono text-[11px] text-muted" title={stats?.retrieval_message || ""}>
+            <span
+              className={cn(
+                "inline-block h-2 w-2 rounded-full",
+                offline ? "bg-false" : stats?.status === "Optimal" ? "bg-true" : "bg-mixed"
+              )}
+            />
+            {statusLabel}
+          </div>
+          <Link
+            href="/account/"
             className={cn(
-              "inline-block h-2 w-2 rounded-full",
-              offline ? "bg-false" : stats?.status === "Optimal" ? "bg-true" : "bg-mixed"
+              "text-sm",
+              pathname.startsWith("/account") ? "font-semibold text-ink" : "text-ink-soft hover:text-ink",
+              !session && "link-underline"
             )}
-          />
-          {statusLabel}
+          >
+            {session ? session.user.name.split(" ")[0] : "Sign in"}
+          </Link>
         </div>
       </div>
       <nav className="mx-auto max-w-6xl overflow-x-auto px-5 sm:px-8">

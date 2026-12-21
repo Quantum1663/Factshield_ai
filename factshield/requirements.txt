@@ -18,6 +18,9 @@ googlesearch-python
 newspaper3k
 lxml_html_clean
 python-dotenv
+sqlalchemy>=2.0
+psycopg[binary]>=3.1
+pyjwt>=2.8
 emoji
 streamlit
 groq

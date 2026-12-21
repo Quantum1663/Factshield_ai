@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { VerdictReport } from "@/components/report/VerdictReport";
 import { downloadReport, getReportDetail, getReports, ReportDetail, ReportRecord } from "@/lib/api";
 import { cleanModelText, percent, verdictFor } from "@/lib/verdict";
+import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 function formatDate(value: string) {
@@ -18,6 +19,8 @@ export default function HistoryPage() {
   const [selected, setSelected] = useState<ReportDetail | null>(null);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const session = useSession();
+  const token = session?.token ?? null;
 
   useEffect(() => {
     getReports(100)
@@ -28,7 +31,7 @@ export default function HistoryPage() {
       });
     const id = new URLSearchParams(window.location.search).get("id");
     if (id) getReportDetail(id).then(setSelected).catch(() => setError("That check could not be found."));
-  }, []);
+  }, [token]);
 
   const open = async (id: string) => {
     window.history.replaceState(null, "", `?id=${encodeURIComponent(id)}`);
@@ -85,8 +88,17 @@ export default function HistoryPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ink pb-4">
         <div>
-          <h1 className="font-serif text-4xl text-ink">History</h1>
-          <p className="mt-2 text-ink-soft">Every completed check, newest first.</p>
+          <h1 className="font-serif text-4xl text-ink">{session ? "Your history" : "History"}</h1>
+          <p className="mt-2 text-ink-soft">
+            {session ? (
+              "Checks you ran while signed in, newest first. Only you can see these."
+            ) : (
+              <>
+                Checks run without an account, newest first.{" "}
+                <Link href="/account/" className="link-underline text-ink">Sign in</Link> to keep a private history.
+              </>
+            )}
+          </p>
         </div>
         <input
           type="search"

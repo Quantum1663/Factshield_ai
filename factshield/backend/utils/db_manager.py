@@ -1,65 +1,89 @@
-import sqlite3
+"""Task storage (verification jobs and their results), backed by utils.database."""
 import json
 import logging
 import re
-from pathlib import Path
+import sqlite3
+
+from sqlalchemy import select
+
+from utils.database import DATA_DIR, SessionLocal, Task, create_tables
 
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-TASK_DB_PATH = DATA_DIR / "tasks.db"
+LEGACY_SQLITE_PATH = DATA_DIR / "tasks.db"
+
 
 def init_task_db():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(TASK_DB_PATH) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
-                task_id TEXT PRIMARY KEY,
-                status TEXT NOT NULL,
-                result_json TEXT,
-                error TEXT,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.commit()
+    create_tables()
+    _import_legacy_sqlite_tasks()
 
-def save_task(task_id: str, status: str, result=None, error: str | None = None):
-    result_json = json.dumps(result, ensure_ascii=False) if result is not None else None
-    with sqlite3.connect(TASK_DB_PATH) as conn:
-        conn.execute(
-            """
-            INSERT INTO tasks (task_id, status, result_json, error, updated_at)
-            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(task_id) DO UPDATE SET
-                status = excluded.status,
-                result_json = excluded.result_json,
-                error = excluded.error,
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            (task_id, status, result_json, error),
-        )
-        conn.commit()
+
+def _import_legacy_sqlite_tasks():
+    """One-time import of the old data/tasks.db so existing history is kept."""
+    if not LEGACY_SQLITE_PATH.exists():
+        return
+    try:
+        with sqlite3.connect(LEGACY_SQLITE_PATH) as conn:
+            rows = conn.execute("SELECT task_id, status, result_json, error FROM tasks").fetchall()
+    except sqlite3.Error:
+        logger.exception("Could not read legacy tasks.db; skipping import.")
+        return
+
+    imported = 0
+    with SessionLocal() as session:
+        for task_id, status, result_json, error in rows:
+            if session.get(Task, task_id) is not None:
+                continue
+            session.add(Task(
+                task_id=task_id,
+                status=status,
+                result=json.loads(result_json) if result_json else None,
+                error=error,
+            ))
+            imported += 1
+        session.commit()
+    LEGACY_SQLITE_PATH.rename(LEGACY_SQLITE_PATH.with_suffix(".db.imported"))
+    logger.info(f"Imported {imported} tasks from legacy {LEGACY_SQLITE_PATH.name}.")
+
+
+def save_task(task_id: str, status: str, result=None, error: str | None = None, user_id: int | None = None):
+    with SessionLocal() as session:
+        task = session.get(Task, task_id)
+        if task is None:
+            task = Task(task_id=task_id, user_id=user_id)
+            session.add(task)
+        elif user_id is not None:
+            task.user_id = user_id
+        task.status = status
+        task.result = result
+        task.error = error
+        session.commit()
+
 
 def load_task(task_id: str):
-    with sqlite3.connect(TASK_DB_PATH) as conn:
-        row = conn.execute(
-            "SELECT status, result_json, error FROM tasks WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()
+    with SessionLocal() as session:
+        task = session.get(Task, task_id)
+        if task is None:
+            return None
+        payload = {"status": task.status}
+        if task.result is not None:
+            payload["result"] = task.result
+        if task.error:
+            payload["error"] = task.error
+        return payload
 
-    if row is None:
-        return None
 
-    status, result_json, error = row
-    payload = {"status": status}
-    if result_json:
-        payload["result"] = json.loads(result_json)
-    if error:
-        payload["error"] = error
-    return payload
+def task_owner(task_id: str) -> int | None:
+    with SessionLocal() as session:
+        task = session.get(Task, task_id)
+        return task.user_id if task else None
+
+
+def task_updated_at(task_id: str) -> str | None:
+    with SessionLocal() as session:
+        task = session.get(Task, task_id)
+        return task.updated_at.isoformat() if task and task.updated_at else None
+
 
 def clean_text_value(value):
     if isinstance(value, str):
@@ -89,60 +113,51 @@ def clean_text_value(value):
         return {key: clean_text_value(item) for key, item in value.items()}
     return value
 
+
 def normalize_task_payloads():
     updated_rows = 0
-    with sqlite3.connect(TASK_DB_PATH) as conn:
-        rows = conn.execute("SELECT task_id, result_json, error FROM tasks").fetchall()
-        for task_id, result_json, error in rows:
-            new_result_json = result_json
-            new_error = error
+    with SessionLocal() as session:
+        for task in session.scalars(select(Task)):
             changed = False
-
-            if result_json:
-                payload = json.loads(result_json)
-                cleaned_payload = clean_text_value(payload)
-                serialized = json.dumps(cleaned_payload, ensure_ascii=False)
-                if serialized != result_json:
-                    new_result_json = serialized
+            if task.result is not None:
+                cleaned = clean_text_value(task.result)
+                if cleaned != task.result:
+                    task.result = cleaned
                     changed = True
-
-            if error:
-                cleaned_error = clean_text_value(error)
-                if cleaned_error != error:
-                    new_error = cleaned_error
+            if task.error:
+                cleaned_error = clean_text_value(task.error)
+                if cleaned_error != task.error:
+                    task.error = cleaned_error
                     changed = True
-
-            if changed:
-                conn.execute(
-                    "UPDATE tasks SET result_json = ?, error = ?, updated_at = CURRENT_TIMESTAMP WHERE task_id = ?",
-                    (new_result_json, new_error, task_id),
-                )
-                updated_rows += 1
-        conn.commit()
+            updated_rows += int(changed)
+        session.commit()
     return {"updated_rows": updated_rows}
 
-def list_tasks(limit: int = 20, statuses: list[str] | None = None):
-    query = "SELECT task_id, status, result_json, error, updated_at FROM tasks"
-    params: list[object] = []
 
+_ANONYMOUS = object()
+
+
+def list_tasks(limit: int = 20, statuses: list[str] | None = None, user_id=_ANONYMOUS):
+    """
+    Newest first. user_id=None lists checks made without an account; an int
+    lists that user's checks; leaving it out lists everything.
+    """
+    query = select(Task)
     if statuses:
-        placeholders = ",".join("?" for _ in statuses)
-        query += f" WHERE status IN ({placeholders})"
-        params.extend(statuses)
+        query = query.where(Task.status.in_(statuses))
+    if user_id is not _ANONYMOUS:
+        query = query.where(Task.user_id.is_(None) if user_id is None else Task.user_id == user_id)
+    query = query.order_by(Task.updated_at.desc()).limit(limit)
 
-    query += " ORDER BY updated_at DESC LIMIT ?"
-    params.append(limit)
-
-    with sqlite3.connect(TASK_DB_PATH) as conn:
-        rows = conn.execute(query, params).fetchall()
-
-    items = []
-    for task_id, status, result_json, error, updated_at in rows:
-        items.append({
-            "task_id": task_id,
-            "status": status,
-            "result": json.loads(result_json) if result_json else None,
-            "error": error,
-            "updated_at": updated_at,
-        })
-    return items
+    with SessionLocal() as session:
+        return [
+            {
+                "task_id": task.task_id,
+                "status": task.status,
+                "result": task.result,
+                "error": task.error,
+                "updated_at": task.updated_at.isoformat() if task.updated_at else None,
+                "user_id": task.user_id,
+            }
+            for task in session.scalars(query)
+        ]
