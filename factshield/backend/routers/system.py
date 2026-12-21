@@ -11,7 +11,10 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from utils.feed_aggregator import get_live_feed
 from utils.cache_manager import result_cache, rate_limiter
-from utils.db_manager import list_tasks, normalize_task_payloads
+from fastapi import Depends
+from utils.auth import get_optional_user
+from utils.database import User
+from utils.db_manager import list_tasks, load_task, normalize_task_payloads, task_owner, task_updated_at
 from rag.vector_store import reload_store
 from models.classifier import classifier_status
 
@@ -301,20 +304,29 @@ def build_report_record(task: dict) -> dict:
         "approved_at": report_meta.get("approved_at"),
     }
 
-def get_saved_investigations(limit: int = 20) -> list[dict]:
-    return [build_investigation_record(task) for task in list_tasks(limit=limit)]
+def _owner_filter(user: User | None) -> int | None:
+    """Signed-in users see their own checks; anonymous visitors see anonymous checks."""
+    return user.id if user else None
 
-def get_report_records(limit: int = 20) -> list[dict]:
-    completed_tasks = list_tasks(limit=limit, statuses=["completed"])
+def get_saved_investigations(limit: int = 20, user: User | None = None) -> list[dict]:
+    return [build_investigation_record(task) for task in list_tasks(limit=limit, user_id=_owner_filter(user))]
+
+def get_report_records(limit: int = 20, user: User | None = None) -> list[dict]:
+    completed_tasks = list_tasks(limit=limit, statuses=["completed"], user_id=_owner_filter(user))
     return [build_report_record(task) for task in completed_tasks if task.get("result")]
 
-def get_report_detail(report_id: str) -> dict | None:
-    for task in list_tasks(limit=100, statuses=["completed"]):
-        if task["task_id"] == report_id and task.get("result"):
-            report = build_report_record(task)
-            report["result"] = task["result"]
-            return report
-    return None
+def get_report_detail(report_id: str, user: User | None = None) -> dict | None:
+    """A check is readable by anyone if it was made anonymously, otherwise only by its owner."""
+    task = load_task(report_id)
+    if not task or task.get("status") != "completed" or not task.get("result"):
+        return None
+    owner = task_owner(report_id)
+    if owner is not None and (user is None or user.id != owner):
+        return None
+    record = {**task, "task_id": report_id, "updated_at": task_updated_at(report_id)}
+    report = build_report_record(record)
+    report["result"] = task["result"]
+    return report
 
 @router.get("/feed")
 def fetch_intelligence_feed():
@@ -333,23 +345,23 @@ def get_archive():
     return get_metadata()[-20:]
 
 @router.get("/investigations")
-def investigations(limit: int = Query(default=12, ge=1, le=100)):
-    return get_saved_investigations(limit=limit)
+def investigations(limit: int = Query(default=12, ge=1, le=100), user: User | None = Depends(get_optional_user)):
+    return get_saved_investigations(limit=limit, user=user)
 
 @router.get("/reports")
-def reports(limit: int = Query(default=12, ge=1, le=100)):
-    return get_report_records(limit=limit)
+def reports(limit: int = Query(default=12, ge=1, le=100), user: User | None = Depends(get_optional_user)):
+    return get_report_records(limit=limit, user=user)
 
 @router.get("/reports/{report_id}")
-def report_detail(report_id: str):
-    report = get_report_detail(report_id)
+def report_detail(report_id: str, user: User | None = Depends(get_optional_user)):
+    report = get_report_detail(report_id, user)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found.")
     return report
 
 @router.put("/reports/{report_id}/metadata")
-def update_report_metadata(report_id: str, payload: ReportMetadataUpdate):
-    if not get_report_detail(report_id):
+def update_report_metadata(report_id: str, payload: ReportMetadataUpdate, user: User | None = Depends(get_optional_user)):
+    if not get_report_detail(report_id, user):
         raise HTTPException(status_code=404, detail="Report not found.")
 
     state = load_workspace_state()
@@ -366,11 +378,11 @@ def update_report_metadata(report_id: str, payload: ReportMetadataUpdate):
         metadata["approved_at"] = utc_timestamp() if clean_text(payload.approval_status) == "Approved" else None
     state["report_meta"][report_id] = metadata
     save_workspace_state(state)
-    return report_detail(report_id)
+    return report_detail(report_id, user)
 
 @router.get("/reports/{report_id}/export")
-def export_report(report_id: str):
-    report = get_report_detail(report_id)
+def export_report(report_id: str, user: User | None = Depends(get_optional_user)):
+    report = get_report_detail(report_id, user)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found.")
 
@@ -379,7 +391,7 @@ def export_report(report_id: str):
     metadata["last_exported_at"] = utc_timestamp()
     state["report_meta"][report_id] = metadata
     save_workspace_state(state)
-    report = get_report_detail(report_id) or report
+    report = get_report_detail(report_id, user) or report
 
     result = report["result"]
     lines = [
