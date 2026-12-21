@@ -1,32 +1,86 @@
-import torch
-from transformers import AutoTokenizer, AutoModelForSequenceClassification
-from pathlib import Path
-import sys
+import os
 import math
 import logging
+import threading
+from pathlib import Path
+
+import torch
+from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL_PATH = BASE_DIR / "factshield_model"
+# Optional Hugging Face Hub repo id (e.g. "user/factshield-xlmr"), used when the
+# local folder is missing. Set FACTSHIELD_MODEL_PATH to point at another folder.
+MODEL_ID_ENV = "FACTSHIELD_MODEL_ID"
+MODEL_PATH_ENV = "FACTSHIELD_MODEL_PATH"
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-logger.info(f"Looking for model at: {MODEL_PATH}")
-logger.info(f"Using device: {DEVICE}")
+# Populated lazily by load_classifier(); None means the classifier is unavailable
+# and the pipeline runs in retrieval + LLM-only mode.
+tokenizer = None
+model = None
+_load_attempted = False
+_load_error = None
+_model_source = None
+_load_lock = threading.Lock()
 
-try:
-    tokenizer = AutoTokenizer.from_pretrained(str(MODEL_PATH))
-    model = AutoModelForSequenceClassification.from_pretrained(str(MODEL_PATH))
-    model = model.to(DEVICE)
-    if DEVICE.type == "cpu":
-        model = model.float()
-        if hasattr(model, "config"):
-            model.config.torch_dtype = torch.float32
-    model.eval()
-except Exception as e:
-    logger.error(f"Could not load model from {MODEL_PATH}: {e}")
-    logger.error("Make sure train_classifier.py completed successfully and the folder exists.")
-    sys.exit(1)
+
+def _resolve_model_source():
+    custom_path = os.environ.get(MODEL_PATH_ENV)
+    if custom_path and Path(custom_path).exists():
+        return custom_path
+    if MODEL_PATH.exists():
+        return str(MODEL_PATH)
+    return os.environ.get(MODEL_ID_ENV) or None
+
+
+def load_classifier():
+    """Load the fine-tuned classifier once. Returns True if it is available."""
+    global tokenizer, model, _load_attempted, _load_error, _model_source
+    if _load_attempted:
+        return model is not None
+
+    with _load_lock:
+        if _load_attempted:
+            return model is not None
+
+        source = _resolve_model_source()
+        if source is None:
+            _load_error = (
+                f"No classifier found at {MODEL_PATH} and {MODEL_ID_ENV} is not set."
+            )
+            logger.warning(f"{_load_error} Running in retrieval + LLM-only mode.")
+        else:
+            try:
+                logger.info(f"Loading classifier from {source} on {DEVICE}")
+                loaded_tokenizer = AutoTokenizer.from_pretrained(source)
+                loaded_model = AutoModelForSequenceClassification.from_pretrained(source)
+                loaded_model = loaded_model.to(DEVICE)
+                if DEVICE.type == "cpu":
+                    loaded_model = loaded_model.float()
+                    if hasattr(loaded_model, "config"):
+                        loaded_model.config.torch_dtype = torch.float32
+                loaded_model.eval()
+                tokenizer, model, _model_source = loaded_tokenizer, loaded_model, source
+            except Exception as e:
+                _load_error = f"Could not load classifier from {source}: {e}"
+                logger.error(f"{_load_error} Running in retrieval + LLM-only mode.")
+
+        _load_attempted = True
+        return model is not None
+
+
+def classifier_status():
+    available = load_classifier()
+    return {
+        "available": available,
+        "source": _model_source,
+        "error": _load_error,
+        "device": str(DEVICE),
+    }
+
 
 CLASSES = [
     "real", "fake", "misleading", "veracity_unknown",
@@ -37,7 +91,18 @@ VERACITY_INDICES = [0, 1, 2, 3]
 TOXICITY_INDICES = [4, 5, 6]
 
 
+def _unavailable_result():
+    return {
+        "veracity": {"label": "unknown", "confidence": 0.0},
+        "toxicity": {"label": "unknown", "confidence": 0.0},
+        "model_available": False,
+    }
+
+
 def classify(text):
+    if not load_classifier():
+        return _unavailable_result()
+
     inputs = tokenizer(text, return_tensors="pt", truncation=True, max_length=128)
     inputs = {key: value.to(DEVICE) for key, value in inputs.items()}
 
@@ -76,7 +141,8 @@ def classify(text):
         "toxicity": {
             "label": t_label,
             "confidence": t_confidence
-        }
+        },
+        "model_available": True,
     }
 
 

@@ -13,6 +13,7 @@ from utils.feed_aggregator import get_live_feed
 from utils.cache_manager import result_cache, rate_limiter
 from utils.db_manager import list_tasks, normalize_task_payloads
 from rag.vector_store import reload_store
+from models.classifier import classifier_status
 
 try:
     from moviepy import VideoFileClip
@@ -528,12 +529,13 @@ def get_neural_stats():
     dataset_size = get_dataset_size()
     vector_count = get_vector_count()
     retrieval_health = get_retrieval_health()
-    has_model = (BASE_DIR / "factshield_model").exists()
+    has_model = classifier_status()["available"]
     llm_configured = bool(os.getenv("GROQ_API_KEY"))
     pipeline_ready = has_model and llm_configured and retrieval_health["index_consistent"]
 
     return {
         "local_classifier": "XLM-Roberta" if has_model else "XLM-Roberta (Missing Model)",
+        "classifier_available": has_model,
         "vector_engine": "FAISS L2-Flat",
         "memory_count": dataset_size,
         "vector_count": vector_count,
@@ -559,7 +561,7 @@ def system_status():
 
     return {
         "system": "SAMI AI",
-        "model_status": "loaded (Multi-Label)",
+        "model_status": "loaded (Multi-Label)" if classifier_status()["available"] else "unavailable (retrieval + LLM-only mode)",
         "dataset_entries": dataset_size,
         "faiss_vectors": index_size,
         "retrieval_status": retrieval_health["status"],
