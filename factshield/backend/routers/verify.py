@@ -5,7 +5,7 @@ import tempfile
 import shutil
 from pathlib import Path
 import json
-from fastapi import APIRouter, File, UploadFile, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, Depends, File, UploadFile, BackgroundTasks, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from PIL import Image, UnidentifiedImageError
@@ -13,6 +13,8 @@ import cv2
 import pytesseract
 
 from utils.cache_manager import rate_limiter, result_cache
+from utils.auth import get_optional_user
+from utils.database import User
 from utils.db_manager import save_task, load_task
 from utils.c2pa_checker import verify_c2pa_metadata
 from models.vision import analyze_image_with_vlm
@@ -52,13 +54,18 @@ def validate_uploaded_file(file: UploadFile, expected_prefix: str):
         )
 
 @router.post("/verify")
-async def verify_news(request: NewsRequest, background_tasks: BackgroundTasks, req: Request):
+async def verify_news(
+    request: NewsRequest,
+    background_tasks: BackgroundTasks,
+    req: Request,
+    user: User | None = Depends(get_optional_user),
+):
     client_ip = req.client.host if req.client else "unknown"
     if not rate_limiter.is_allowed(client_ip):
         raise HTTPException(status_code=429, detail="Too many requests. Please wait before submitting again.")
     text = normalize_claim_text(request.text)
     task_id = str(uuid.uuid4())
-    save_task(task_id, "pending")
+    save_task(task_id, "pending", user_id=user.id if user else None)
     background_tasks.add_task(run_verification_task, task_id, text)
     return {"task_id": task_id, "status": "processing"}
 
@@ -67,7 +74,7 @@ def _sse(event: dict) -> str:
 
 
 @router.post("/verify/stream")
-def verify_news_stream(request: NewsRequest, req: Request):
+def verify_news_stream(request: NewsRequest, req: Request, user: User | None = Depends(get_optional_user)):
     """
     Same pipeline as /verify, streamed as Server-Sent Events so the page can show
     each stage, the evidence, and the reasoning agents' text as it is written.
@@ -78,7 +85,7 @@ def verify_news_stream(request: NewsRequest, req: Request):
         raise HTTPException(status_code=429, detail="Too many requests. Please wait before submitting again.")
     text = normalize_claim_text(request.text)
     task_id = str(uuid.uuid4())
-    save_task(task_id, "processing")
+    save_task(task_id, "processing", user_id=user.id if user else None)
 
     def events():
         yield _sse({"type": "task", "task_id": task_id})
@@ -106,7 +113,11 @@ def verify_news_stream(request: NewsRequest, req: Request):
 
 
 @router.post("/verify-image")
-async def verify_image(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+async def verify_image(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    user: User | None = Depends(get_optional_user),
+):
     validate_uploaded_file(file, "image/")
     
     # IMPROVEMENT: Use a temporary file for large image processing
@@ -143,7 +154,7 @@ async def verify_image(background_tasks: BackgroundTasks, file: UploadFile = Fil
             raise HTTPException(status_code=400, detail="Failed to extract context from image.")
 
         task_id = str(uuid.uuid4())
-        save_task(task_id, "pending")
+        save_task(task_id, "pending", user_id=user.id if user else None)
         background_tasks.add_task(run_verification_task, task_id, vlm_context, vlm_context, c2pa_data)
         return {"task_id": task_id, "status": "processing"}
     finally:
@@ -151,7 +162,11 @@ async def verify_image(background_tasks: BackgroundTasks, file: UploadFile = Fil
             temp_path.unlink()
 
 @router.post("/verify-video")
-async def verify_video(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+async def verify_video(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    user: User | None = Depends(get_optional_user),
+):
     from services.model_loader import get_whisper_model
     whisper_model = get_whisper_model()
     
@@ -204,7 +219,7 @@ async def verify_video(background_tasks: BackgroundTasks, file: UploadFile = Fil
             return {"error": "No text or speech detected in video. SAMI requires context to analyze."}
 
         task_id = str(uuid.uuid4())
-        save_task(task_id, "pending")
+        save_task(task_id, "pending", user_id=user.id if user else None)
         background_tasks.add_task(run_verification_task, task_id, full_context, None, c2pa_data)
         return {"task_id": task_id, "status": "processing"}
 

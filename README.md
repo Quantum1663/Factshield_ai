@@ -78,7 +78,9 @@ Reproduce with `python evaluate_pipeline.py` from `factshield/backend` (the full
 - Explainable AI token attribution with Captum Integrated Gradients
 - OCR support for images
 - OCR plus transcription support for videos
-- Background task tracking with SQLite
+- Live streaming of the agents' debate over Server-Sent Events, with numbered citations back to the evidence
+- User accounts (scrypt-hashed passwords, JWT sign-in) with a private history per user
+- PostgreSQL storage via SQLAlchemy (SQLite fallback for zero-config local runs)
 
 ## Quick Start With Docker
 
@@ -90,7 +92,7 @@ cp .env.example .env      # then set GROQ_API_KEY in .env
 docker compose up --build
 ```
 
-Open [http://localhost:8000](http://localhost:8000). The first start downloads the embedding models and builds a starter FAISS index, which takes a few minutes. Task history, the index and downloaded models are kept in Docker volumes between restarts.
+Open [http://localhost:8000](http://localhost:8000). Compose starts PostgreSQL 16 next to the app. The first start downloads the embedding models and builds a starter FAISS index, which takes a few minutes. The database, the index and downloaded models are kept in Docker volumes between restarts. Set `JWT_SECRET` in `.env` so sign-ins survive restarts.
 
 ## Prerequisites
 
@@ -183,6 +185,21 @@ The backend reads configuration from `factshield/.env`.
 | `FACTSHIELD_MODEL_PATH` | No | Folder containing the fine-tuned classifier |
 | `FACTSHIELD_MODEL_ID` | No | Hugging Face Hub repo id to download the classifier from |
 | `CORS_ORIGINS` | No | Comma-separated origins allowed to call the API |
+| `DATABASE_URL` | No | PostgreSQL URL (`postgresql://user:pass@host/db`). Without it, a SQLite file at `backend/data/factshield.db` is used |
+| `JWT_SECRET` | Yes in production | Secret that signs sign-in tokens. Without it a random one is used and everyone is signed out on restart |
+| `JWT_TTL_DAYS` | No | How long a sign-in lasts, defaults to 7 |
+
+## Accounts And Data
+
+Anyone can check a claim without an account; those checks land in a shared public history. Signed-in users get a private history that only they can open (`GET /reports` and `/reports/{id}` are filtered by owner).
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /auth/register` | Create an account, returns a token |
+| `POST /auth/login` | Sign in (rate limited per email), returns a token |
+| `GET /auth/me` | The signed-in user and how many checks they have saved |
+
+Send the token as `Authorization: Bearer <token>` on any request, including `POST /verify/stream`. Tables are created on startup. An old `backend/data/tasks.db` from earlier versions is imported once and renamed to `tasks.db.imported`.
 
 ## Running The App
 
@@ -215,10 +232,12 @@ cd factshield/backend
 pytest tests/ -v
 ```
 
+Tests use a throwaway SQLite database. To run them against PostgreSQL, set `TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/factshield_test`; CI does this with a Postgres 16 service.
+
 The retrieval tests need a FAISS index. Build a small one first with `python -c "from rebuild_db import rebuild_database; rebuild_database(limit=100)"`. CI runs the same steps on every push and pull request (see `.github/workflows/ci.yml`), plus a frontend lint and build.
 
 ## Notes
 
 - CORS is currently open for development.
 - The in-memory cache and rate limiter reset on process restart.
-- Runtime files such as `factshield/backend/data/tasks.db` are created on startup and are not committed.
+- Runtime files such as `factshield/backend/data/factshield.db` are created on startup and are not committed.

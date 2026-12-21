@@ -16,7 +16,20 @@ jobs:
     defaults:
       run:
         working-directory: factshield/backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: factshield
+          POSTGRES_PASSWORD: factshield
+          POSTGRES_DB: factshield_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U factshield"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
+      # The suite runs against the same PostgreSQL version as docker-compose.
+      TEST_DATABASE_URL: postgresql://factshield:factshield@localhost:5432/factshield_test
       # Tests run without a trained classifier or a Groq key: the pipeline's
       # fallback paths and mocked LLM calls are what CI exercises.
       GROQ_API_KEY: ""

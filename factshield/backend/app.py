@@ -36,7 +36,8 @@ from utils.db_manager import init_task_db
 init_task_db()
 
 # --- 4. Routers ---
-from routers import verify, system
+from routers import auth, verify, system
+app.include_router(auth.router, tags=["Accounts"])
 app.include_router(verify.router, tags=["Verification"])
 app.include_router(system.router, tags=["System Intelligence"])
 
