@@ -32,7 +32,19 @@ Additional design notes live in [factshield/ARCHITECTURE.md](factshield/ARCHITEC
 
 ## Results
 
-Pipeline ablation on the labeled evaluation set. Reproduce with `python evaluate_pipeline.py` from `factshield/backend` (the full pipeline needs `GROQ_API_KEY`).
+### Classifier (held-out test set)
+
+Produced by `training/train_multitask.py` and saved to `factshield_model/eval_results.json`, with a per-source and per-language breakdown.
+
+| Task | Test examples | Accuracy | Precision | Recall | F1 | Macro F1 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Veracity, all sources (fake = positive) | TBD | TBD | TBD | TBD | TBD | TBD |
+| Veracity, Hindi only | TBD | TBD | TBD | TBD | TBD | TBD |
+| Toxicity (hate = positive) | TBD | TBD | TBD | TBD | TBD | TBD |
+
+### Full pipeline ablation
+
+Reproduce with `python evaluate_pipeline.py` from `factshield/backend` (the full pipeline needs `GROQ_API_KEY`).
 
 | Configuration | Accuracy | Precision | Recall | F1-Score |
 | :--- | :--- | :--- | :--- | :--- |
@@ -40,14 +52,14 @@ Pipeline ablation on the labeled evaluation set. Reproduce with `python evaluate
 | 2. Classifier + local RAG | TBD | TBD | TBD | TBD |
 | 3. Full SAMI pipeline (classifier + RAG + LLM reasoning) | TBD | TBD | TBD | TBD |
 
-<!-- TODO: replace TBD with the numbers printed by evaluate_pipeline.py, and note the dataset and sample size used. -->
+<!-- TODO: fill in from eval_results.json and evaluate_pipeline.py after the first training run. -->
 
 ## Features
 
-- Local multi-label claim classification with XLM-Roberta
+- Local multi-task XLM-Roberta classifier (real/fake in English and Hindi, hate/safe)
 - Evidence retrieval with FAISS and reranking
 - Multi-agent LLM reasoning via Groq
-- Explainable AI token attribution
+- Explainable AI token attribution with Captum Integrated Gradients
 - OCR support for images
 - OCR plus transcription support for videos
 - Background task tracking with SQLite
@@ -114,12 +126,33 @@ factshield/backend/factshield_model/
 
 This directory should contain the trained Hugging Face model artifacts such as `config.json`, tokenizer files, and model weights.
 
-If you do not already have the model, train it first:
+## Training The Classifier
+
+The easiest way is the Colab notebook, which runs on a free T4 GPU and uploads the model to your Hugging Face account:
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Quantum1663/Factshield_ai/blob/main/factshield/notebooks/train_factshield_colab.ipynb)
+
+Then set `FACTSHIELD_MODEL_ID=<your-username>/factshield-xlmr` in `factshield/.env`.
+
+To train locally on a GPU instead:
 
 ```bash
 cd factshield/backend
-python training/train_classifier.py
+python training/build_labeled_dataset.py   # downloads and merges the datasets below
+python training/train_multitask.py --push-to-hub <your-username>/factshield-xlmr
 ```
+
+The model is trained on two tasks at once. Each example only contributes to the task it is labeled for, so fact-check claims teach real vs. fake and hate-speech posts teach hate vs. safe.
+
+| Source | Language | Task | Used |
+| :--- | :--- | :--- | :--- |
+| [LIAR](https://huggingface.co/datasets/ComplexDataLab/Misinfo_Datasets) (via Misinfo_Datasets) | English | Real / fake | All |
+| [FEVER](https://huggingface.co/datasets/ComplexDataLab/Misinfo_Datasets) (via Misinfo_Datasets) | English | Real / fake | 20k sample |
+| [IFND](https://huggingface.co/datasets/ComplexDataLab/Misinfo_Datasets), Indian news (via Misinfo_Datasets) | English | Real / fake | 20k sample |
+| [LlamaLens-Hindi fake news](https://huggingface.co/datasets/QCRI/LlamaLens-Hindi) (CC BY-NC-SA 4.0) | Hindi | Real / fake | All |
+| Bundled `data/clean_dataset.json` | English | Hate / safe | All |
+
+`training/train_classifier.py` is the original single-dataset trainer, kept for reference.
 
 ## Environment Variables
 
