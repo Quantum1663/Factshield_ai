@@ -1,73 +1,75 @@
 @import "tailwindcss";
 
+/*
+ * FactShield design tokens.
+ * Direction: a fact-check desk, not a sci-fi console. Warm paper, ink type,
+ * hairline rules, and colour reserved for verdicts.
+ */
 @theme {
-  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", monospace;
+  --font-sans: var(--font-plex-sans), "Segoe UI", system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), Georgia, "Times New Roman", serif;
+  --font-mono: var(--font-plex-mono), "Cascadia Code", ui-monospace, monospace;
 
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-popover: hsl(var(--popover));
-  --color-popover-foreground: hsl(var(--popover-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-border: hsl(var(--border));
-  --color-input: hsl(var(--input));
-  --color-ring: hsl(var(--ring));
+  --color-paper: #f5f2eb;
+  --color-sheet: #fffdf8;
+  --color-ink: #1b1813;
+  --color-ink-soft: #4a453c;
+  --color-muted: #7a7366;
+  --color-rule: #ddd6c8;
+  --color-rule-strong: #bdb4a2;
+  --color-highlight: #fbeeb8;
 
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
+  --color-false: #a3261c;
+  --color-false-bg: #f8e3df;
+  --color-true: #1f6a43;
+  --color-true-bg: #e1efe5;
+  --color-mixed: #9a5b0b;
+  --color-mixed-bg: #f6ead2;
+  --color-unverified: #5b5f66;
+  --color-unverified-bg: #e9e8e4;
+
+  /* Tokens used by the shadcn-style primitives in components/ui. */
+  --color-background: var(--color-paper);
+  --color-foreground: var(--color-ink);
+  --color-card: var(--color-sheet);
+  --color-card-foreground: var(--color-ink);
+  --color-popover: var(--color-sheet);
+  --color-popover-foreground: var(--color-ink);
+  --color-primary: var(--color-ink);
+  --color-primary-foreground: var(--color-sheet);
+  --color-secondary: #ebe6da;
+  --color-secondary-foreground: var(--color-ink);
+  --color-accent: #ebe6da;
+  --color-accent-foreground: var(--color-ink);
+  --color-destructive: var(--color-false);
+  --color-destructive-foreground: #ffffff;
+  --color-border: var(--color-rule);
+  --color-input: var(--color-rule-strong);
+  --color-ring: var(--color-ink);
+  --color-muted-foreground: var(--color-muted);
+
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
 }
 
 @layer base {
-  :root {
-    --background: 218 54% 5%;
-    --foreground: 189 70% 96%;
-    --card: 215 38% 12%;
-    --card-foreground: 189 70% 96%;
-    --popover: 215 42% 9%;
-    --popover-foreground: 189 70% 96%;
-    --primary: 187 92% 48%;
-    --primary-foreground: 218 60% 6%;
-    --secondary: 215 34% 16%;
-    --secondary-foreground: 190 60% 92%;
-    --muted: 214 28% 18%;
-    --muted-foreground: 194 24% 68%;
-    --accent: 42 95% 62%;
-    --accent-foreground: 35 70% 10%;
-    --destructive: 0 78% 58%;
-    --destructive-foreground: 0 0% 100%;
-    --border: 190 46% 24%;
-    --input: 190 34% 22%;
-    --ring: 187 92% 48%;
-    --radius: 0.75rem;
-  }
-
   * {
     @apply border-border;
   }
 
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   body {
-    @apply bg-background text-foreground font-sans antialiased selection:bg-primary/25;
-    background:
-      linear-gradient(180deg, rgba(3, 10, 21, 0.96), rgba(5, 13, 25, 0.98)),
-      repeating-linear-gradient(90deg, rgba(53, 211, 229, 0.055) 0 1px, transparent 1px 86px),
-      repeating-linear-gradient(180deg, rgba(53, 211, 229, 0.04) 0 1px, transparent 1px 86px);
-    min-height: 100vh;
+    @apply bg-paper text-ink font-sans antialiased;
+    font-feature-settings: "kern", "liga";
+  }
+
+  ::selection {
+    background: var(--color-highlight);
+    color: var(--color-ink);
   }
 
   button,
@@ -76,107 +78,37 @@
   select {
     font: inherit;
   }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
 }
 
-@layer utilities {
-  .surface {
-    @apply border shadow-2xl;
-    background:
-      linear-gradient(145deg, rgba(10, 25, 43, 0.84), rgba(7, 17, 31, 0.66)),
-      linear-gradient(90deg, rgba(53, 211, 229, 0.14), rgba(255, 200, 87, 0.06));
-    border-color: rgba(125, 235, 255, 0.2);
-    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    backdrop-filter: blur(24px);
+@layer components {
+  /* Small caps label used above sections: "VERDICT", "EVIDENCE". */
+  .kicker {
+    @apply font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted;
   }
 
-  .surface-muted {
-    background: rgba(8, 23, 40, 0.62);
-    border: 1px solid rgba(125, 235, 255, 0.16);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    backdrop-filter: blur(18px);
+  .sheet {
+    @apply border border-rule bg-sheet;
   }
 
-  .section-label {
-    @apply text-[11px] font-bold uppercase tracking-widest text-cyan-200/65;
+  .rule {
+    @apply border-t border-rule;
   }
 
-  .metric-value {
-    @apply text-2xl font-semibold tracking-tight text-white;
+  .link-underline {
+    @apply underline decoration-rule-strong decoration-1 underline-offset-4 hover:decoration-ink;
   }
 
-  .status-dot {
-    @apply h-2 w-2 rounded-full;
-    box-shadow: 0 0 16px currentColor;
+  /* Rubber-stamp verdict label. */
+  .stamp {
+    @apply inline-flex items-center gap-2 border-2 px-3 py-1 font-mono text-sm font-semibold uppercase tracking-[0.12em];
   }
 
-  .holo-edge {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .holo-edge::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background:
-      linear-gradient(90deg, rgba(53, 211, 229, 0.35), transparent 28%, transparent 72%, rgba(255, 200, 87, 0.22)),
-      linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 24%);
-    opacity: 0.45;
-  }
-
-  .depth-lift {
-    transform-style: preserve-3d;
-    transition: transform 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
-  }
-
-  .depth-lift:hover {
-    transform: translateY(-4px) rotateX(1deg);
-    border-color: rgba(53, 211, 229, 0.42);
-    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.48), 0 0 34px rgba(53, 211, 229, 0.1);
-  }
-
-  .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none;
-  }
-
-  .text-slate-950,
-  .text-slate-900,
-  .text-slate-800 {
-    color: rgb(241 250 255 / 0.98) !important;
-  }
-
-  .text-slate-700,
-  .text-slate-600 {
-    color: rgb(196 231 238 / 0.78) !important;
-  }
-
-  .text-slate-500,
-  .text-slate-400 {
-    color: rgb(154 200 210 / 0.68) !important;
-  }
-
-  .bg-white,
-  .bg-slate-50 {
-    background-color: rgba(8, 23, 40, 0.72) !important;
-  }
-
-  .bg-slate-100 {
-    background-color: rgba(17, 42, 66, 0.82) !important;
-  }
-
-  .border-slate-100,
-  .border-slate-200 {
-    border-color: rgba(125, 235, 255, 0.16) !important;
-  }
-
-  .hover\:bg-slate-50:hover,
-  .hover\:bg-slate-100:hover {
-    background-color: rgba(24, 61, 88, 0.86) !important;
+  .prose-report p + p {
+    @apply mt-4;
   }
 }

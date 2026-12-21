@@ -39,6 +39,7 @@ export interface NeuralStats {
   ocr_available?: boolean;
   video_support?: boolean;
   groq_configured?: boolean;
+  classifier_available?: boolean;
   retrieval_status?: string;
   retrieval_message?: string;
   index_consistent?: boolean;
@@ -90,6 +91,8 @@ export interface ReportRecord {
   owner: string;
   updated_at: string;
   verdict: string;
+  veracity?: string;
+  source_mode?: string;
   confidence: number | null;
   evidence_count: number;
   summary: string;
@@ -307,8 +310,8 @@ export const getInvestigations = async (): Promise<InvestigationRecord[]> => {
   return response.data;
 };
 
-export const getReports = async (): Promise<ReportRecord[]> => {
-  const response = await api.get<ReportRecord[]>('/reports');
+export const getReports = async (limit = 12): Promise<ReportRecord[]> => {
+  const response = await api.get<ReportRecord[]>('/reports', { params: { limit } });
   return response.data;
 };
 

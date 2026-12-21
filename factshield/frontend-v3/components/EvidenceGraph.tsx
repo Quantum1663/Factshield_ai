@@ -13,20 +13,20 @@ type GraphDetails =
   | null;
 
 const NODE_STYLES: Record<string, { background: string; border: string; font: string }> = {
-  claim: { background: "#c7d2fe", border: "#4f46e5", font: "#312e81" },
-  person: { background: "#fee2e2", border: "#ef4444", font: "#991b1b" },
-  org: { background: "#dcfce7", border: "#22c55e", font: "#166534" },
-  place: { background: "#dbeafe", border: "#3b82f6", font: "#1d4ed8" },
-  topic: { background: "#f3e8ff", border: "#a855f7", font: "#6b21a8" },
-  mentions: { background: "#ffffff", border: "#cbd5e1", font: "#334155" },
-  supports: { background: "#ecfccb", border: "#84cc16", font: "#3f6212" },
-  refutes: { background: "#ffe4e6", border: "#f43f5e", font: "#9f1239" },
+  claim: { background: "#1b1813", border: "#1b1813", font: "#fffdf8" },
+  person: { background: "#fffdf8", border: "#7a7366", font: "#1b1813" },
+  org: { background: "#fffdf8", border: "#7a7366", font: "#1b1813" },
+  place: { background: "#fffdf8", border: "#7a7366", font: "#1b1813" },
+  topic: { background: "#fffdf8", border: "#7a7366", font: "#1b1813" },
+  mentions: { background: "#f5f2eb", border: "#bdb4a2", font: "#4a453c" },
+  supports: { background: "#e1efe5", border: "#1f6a43", font: "#1f6a43" },
+  refutes: { background: "#f8e3df", border: "#a3261c", font: "#a3261c" },
 };
 
 const EDGE_STYLES: Record<string, { color: string; highlight: string; dashes: boolean }> = {
-  mentions: { color: "#94a3b8", highlight: "#475569", dashes: true },
-  supports: { color: "#65a30d", highlight: "#3f6212", dashes: false },
-  refutes: { color: "#e11d48", highlight: "#9f1239", dashes: false },
+  mentions: { color: "#bdb4a2", highlight: "#4a453c", dashes: true },
+  supports: { color: "#1f6a43", highlight: "#1f6a43", dashes: false },
+  refutes: { color: "#a3261c", highlight: "#a3261c", dashes: false },
 };
 
 function truncate(text: string, max: number) {
@@ -192,13 +192,7 @@ export function EvidenceGraph({ graph }: EvidenceGraphProps) {
           },
           nodes: {
             borderWidth: 1.5,
-            shadow: {
-              enabled: true,
-              color: "rgba(148, 163, 184, 0.18)",
-              size: 10,
-              x: 0,
-              y: 8,
-            },
+            shadow: false,
           },
           edges: {
             shadow: false,
@@ -251,40 +245,30 @@ export function EvidenceGraph({ graph }: EvidenceGraphProps) {
 
   if (!filteredGraph.nodes.length) {
     return (
-      <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50 text-center text-xs font-medium text-slate-400">
-        No evidence graph available because retrieval returned no supporting context.
+      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted">
+        No evidence map: retrieval returned no supporting context.
       </div>
     );
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.08),_transparent_45%),linear-gradient(180deg,_rgba(255,255,255,0.95),_rgba(248,250,252,0.95))] p-3">
-      <div className="mb-2 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-        <span>{graph.summary.entity_count} entities detected</span>
-        <span>Showing top 6 entities</span>
+    <div className="flex h-full min-h-0 flex-col bg-sheet">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-rule px-4 py-2 font-mono text-[11px] text-muted">
+        <span>{graph.summary.entity_count} entities (top 6 shown)</span>
         <span>{graph.summary.evidence_count} evidence nodes</span>
+        <span className="text-true">— supports</span>
+        <span className="text-false">— refutes</span>
+        <span>- - mentions</span>
       </div>
-      <div className="mb-3 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-        <span className="rounded-full bg-rose-50 px-2 py-1 text-rose-700">Refutes edge</span>
-        <span className="rounded-full bg-lime-50 px-2 py-1 text-lime-700">Supports edge</span>
-        <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-600">Mentions edge</span>
-        <span className="rounded-full bg-red-50 px-2 py-1 text-red-700">Person</span>
-        <span className="rounded-full bg-emerald-50 px-2 py-1 text-emerald-700">Org</span>
-        <span className="rounded-full bg-blue-50 px-2 py-1 text-blue-700">Place</span>
-        <span className="rounded-full bg-fuchsia-50 px-2 py-1 text-fuchsia-700">Topic</span>
-      </div>
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden rounded-xl" />
-      <div className="mt-3 shrink-0 rounded-xl border border-slate-200 bg-white/80 p-3">
-        <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">Selected Detail</div>
+      <div ref={containerRef} className="min-h-0 flex-1" />
+      <div className="shrink-0 border-t border-rule px-4 py-3 text-sm">
         {details ? (
           <>
-            <div className="mt-1 text-xs font-bold uppercase tracking-wide text-slate-700">{details.title}</div>
-            <div className="mt-1 text-sm leading-relaxed text-slate-600">{details.body}</div>
+            <div className="kicker">{details.title}</div>
+            <div className="mt-1 text-ink-soft">{details.body}</div>
           </>
         ) : (
-          <div className="mt-1 text-sm text-slate-500">
-            Read left to right: claim {"->"} entities {"->"} evidence. Edge type is shown by color and line style. Click any node or edge to inspect it.
-          </div>
+          <div className="text-muted">Read left to right: claim, entities, evidence. Click a node or line to inspect it.</div>
         )}
       </div>
     </div>
