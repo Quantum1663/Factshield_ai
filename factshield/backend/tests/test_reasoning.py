@@ -2,7 +2,7 @@
 import json
 import pytest
 from unittest.mock import patch, MagicMock
-from models.reasoning import analyze_claim_with_llm, _sanitize_for_prompt
+from models.reasoning import analyze_claim_events, analyze_claim_with_llm, _normalize_citations, _sanitize_for_prompt
 
 
 class TestSanitization:
@@ -27,29 +27,37 @@ class TestSanitization:
 
 
 class TestAnalyzeClaim:
+    JUDGE_JSON = {
+        "verdict": "Refutes",
+        "veracity": "fake",
+        "toxicity": "safe",
+        "propaganda_anatomy": "Uses fear-mongering language.",
+        "evidence_citations": [{"number": 1, "relation": "refutes", "confidence": 0.9}],
+        "reason": "Evidence contradicts the claim [1].",
+        "historical_context": "Similar claims debunked in 2020",
+    }
+
     def _mock_groq(self):
-        """Create a mock Groq client that returns valid JSON for all 3 agents."""
+        """Mock Groq client: the three debate agents stream, the judge returns JSON."""
         mock_client = MagicMock()
+        agent_texts = iter([
+            "Fear-based framing.",
+            "The claim is likely false based on evidence [1].",
+            "However, the context suggests some truth.",
+        ])
 
-        prosecutor_msg = MagicMock()
-        prosecutor_msg.content = "The claim is likely false based on evidence."
-        defense_msg = MagicMock()
-        defense_msg.content = "However, the context suggests some truth."
-        judge_msg = MagicMock()
-        judge_msg.content = json.dumps({
-            "verdict": "Refutes",
-            "veracity": "fake",
-            "toxicity": "safe",
-            "propaganda_anatomy": "Uses fear-mongering language.",
-            "reason": "Evidence contradicts the claim.",
-            "historical_context": "Similar claims debunked in 2020"
-        })
+        def create(**kwargs):
+            if kwargs.get("stream"):
+                text = next(agent_texts)
+                return [
+                    MagicMock(choices=[MagicMock(delta=MagicMock(content=word + " "))])
+                    for word in text.split()
+                ]
+            judge_msg = MagicMock()
+            judge_msg.content = json.dumps(self.JUDGE_JSON)
+            return MagicMock(choices=[MagicMock(message=judge_msg)])
 
-        mock_client.chat.completions.create.side_effect = [
-            MagicMock(choices=[MagicMock(message=prosecutor_msg)]),
-            MagicMock(choices=[MagicMock(message=defense_msg)]),
-            MagicMock(choices=[MagicMock(message=judge_msg)]),
-        ]
+        mock_client.chat.completions.create.side_effect = create
         return mock_client
 
     def test_returns_expected_keys(self):
@@ -78,3 +86,30 @@ class TestAnalyzeClaim:
             result = analyze_claim_with_llm("Test claim", [])
             assert result["veracity"] == "unknown"
             assert "[ERROR]" in result["reason"]
+
+
+class TestStreaming:
+    def test_events_stream_tokens_then_end_with_analysis(self):
+        with patch('models.reasoning.get_groq_client', return_value=TestAnalyzeClaim()._mock_groq()):
+            events = list(analyze_claim_events("5G causes cancer", ["WHO: no link between 5G and cancer"]))
+        kinds = [e["type"] for e in events]
+        assert kinds[-1] == "analysis"
+        assert events[-1]["analysis"]["llm_status"] == "ok"
+        streamed_agents = {e["agent"] for e in events if e["type"] == "token"}
+        assert streamed_agents == {"bias_analyst", "prosecutor", "defense"}
+        done = {e["agent"]: e["text"] for e in events if e["type"] == "agent_done"}
+        assert done["prosecutor"].startswith("The claim is likely false")
+        assert "judge" in done
+
+    def test_citations_are_converted_to_zero_based_indexes(self):
+        with patch('models.reasoning.get_groq_client', return_value=TestAnalyzeClaim()._mock_groq()):
+            result = analyze_claim_with_llm("5G causes cancer", ["WHO: no link"])
+        assert result["evidence_citations"] == [{"index": 0, "relation": "refutes", "confidence": 0.9}]
+
+
+def test_normalize_citations_drops_out_of_range_and_accepts_legacy_index():
+    cites = [{"number": 2, "relation": "Supports", "confidence": 0.7}, {"number": 9}, {"index": 0}, "bad"]
+    assert _normalize_citations(cites, 2) == [
+        {"index": 1, "relation": "supports", "confidence": 0.7},
+        {"index": 0, "relation": "mentions", "confidence": 0.5},
+    ]
