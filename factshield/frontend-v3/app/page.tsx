@@ -53,7 +53,7 @@ function CheckDesk() {
           </h1>
           <p className="mt-4 max-w-2xl text-ink-soft">
             FactShield checks a claim against a fact-check knowledge base and live news, asks a panel of
-            LLaMA 3.3 agents to argue it out, and shows you every source and word that shaped the verdict.
+            AI agents to argue it out, and shows you every source and word that shaped the verdict.
           </p>
 
           <div className="mt-8">

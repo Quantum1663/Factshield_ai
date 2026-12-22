@@ -254,7 +254,7 @@ function DebateTrace({ result }: { result: VerificationResult }) {
   return (
     <section className="mt-8 border-t border-rule pt-6">
       <h2 className="kicker mb-1">How the reasoning panel argued</h2>
-      <p className="mb-4 text-sm text-muted">Four LLaMA 3.3 agents review the claim and evidence before the judge decides.</p>
+      <p className="mb-4 text-sm text-muted">Four AI agents review the claim and evidence before the judge decides.</p>
       <div className="divide-y divide-rule border-y border-rule">
         {stages.map((stage) => (
           <details key={stage.label} className="group py-3">

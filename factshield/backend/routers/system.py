@@ -4,6 +4,7 @@ import faiss
 import shutil
 import logging
 import re
+from models.reasoning import reasoning_model
 from pathlib import Path
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
@@ -556,7 +557,7 @@ def get_neural_stats():
         "cache_entries": len(result_cache._cache),
         "rate_limit_per_minute": rate_limiter._max,
         "reranker": "Cross-Encoder MiniLM",
-        "reasoner": "Llama 3.3 (via Groq)",
+        "reasoner": f"{reasoning_model()} (via Groq)",
         "ocr_available": shutil.which("tesseract") is not None,
         "video_support": VideoFileClip is not None,
         "groq_configured": llm_configured,

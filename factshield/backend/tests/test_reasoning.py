@@ -113,3 +113,21 @@ def test_normalize_citations_drops_out_of_range_and_accepts_legacy_index():
         {"index": 1, "relation": "supports", "confidence": 0.7},
         {"index": 0, "relation": "mentions", "confidence": 0.5},
     ]
+
+
+class TestModelChoice:
+    def test_default_model_is_not_a_retired_llama(self, monkeypatch):
+        from models.reasoning import reasoning_model
+        monkeypatch.delenv("GROQ_REASONING_MODEL", raising=False)
+        assert reasoning_model() == "openai/gpt-oss-120b"
+
+    def test_model_can_be_overridden(self, monkeypatch):
+        from models.reasoning import reasoning_model
+        monkeypatch.setenv("GROQ_REASONING_MODEL", "qwen/qwen3.6-27b")
+        assert reasoning_model() == "qwen/qwen3.6-27b"
+
+    def test_reasoning_is_kept_out_of_the_answer(self):
+        from models.reasoning import reasoning_options
+        assert reasoning_options("openai/gpt-oss-120b")["extra_body"]["include_reasoning"] is False
+        assert reasoning_options("qwen/qwen3.6-27b")["extra_body"]["reasoning_format"] == "hidden"
+        assert reasoning_options("some-other-model") == {}

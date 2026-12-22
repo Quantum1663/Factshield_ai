@@ -1,11 +1,13 @@
 import base64
 import logging
 import os
-from models.reasoning import get_groq_client
+from models.reasoning import reasoning_options, get_groq_client
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+# llama-4-scout was shut down for free and developer tiers on 2026-07-17
+# (https://console.groq.com/docs/deprecations); Qwen3.6 27B reads images.
+DEFAULT_VISION_MODEL = "qwen/qwen3.6-27b"
 
 
 def analyze_image_with_vlm(image_bytes: bytes) -> str:
@@ -43,7 +45,8 @@ def analyze_image_with_vlm(image_bytes: bytes) -> str:
                 }
             ],
             temperature=0.1,
-            max_tokens=500
+            max_tokens=800,
+            **reasoning_options(model_name),
         )
         return response.choices[0].message.content
 
