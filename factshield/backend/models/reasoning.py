@@ -62,6 +62,25 @@ def _sanitize_for_prompt(text):
     return text.strip()
 
 
+# Groq shut down llama-3.3-70b-versatile for free and developer tiers on
+# 2026-08-16 (https://console.groq.com/docs/deprecations). gpt-oss-120b is
+# the suggested replacement. Override with GROQ_REASONING_MODEL.
+DEFAULT_REASONING_MODEL = "openai/gpt-oss-120b"
+
+
+def reasoning_model() -> str:
+    return os.environ.get("GROQ_REASONING_MODEL", "").strip() or DEFAULT_REASONING_MODEL
+
+
+def reasoning_options(model_name: str) -> dict:
+    """Keep the model's hidden reasoning out of the answer text and the token budget small."""
+    if model_name.startswith("openai/gpt-oss"):
+        return {"extra_body": {"include_reasoning": False, "reasoning_effort": "low"}}
+    if model_name.startswith("qwen/"):
+        return {"extra_body": {"reasoning_format": "hidden", "reasoning_effort": "none"}}
+    return {}
+
+
 def _stream_agent(client, model_name, agent, prompt, max_tokens):
     """Stream one agent's answer, yielding token events; returns the full text."""
     yield {"type": "agent_start", "agent": agent}
@@ -72,6 +91,7 @@ def _stream_agent(client, model_name, agent, prompt, max_tokens):
         temperature=0.2,
         max_tokens=max_tokens,
         stream=True,
+        **reasoning_options(model_name),
     )
     for chunk in stream:
         delta = chunk.choices[0].delta.content if chunk.choices else None
@@ -129,7 +149,7 @@ def analyze_claim_events(claim, evidence_list, vlm_context=None, c2pa_data=None)
         )
 
     context = "\n\n".join(context_parts) if context_parts else "No external evidence or context available."
-    model_name = "llama-3.3-70b-versatile"
+    model_name = reasoning_model()
 
     try:
         client = get_groq_client()
@@ -144,7 +164,7 @@ def analyze_claim_events(claim, evidence_list, vlm_context=None, c2pa_data=None)
 
         Provide a concise report listing any detected fallacies and how they are used in the claim. If none, state 'None detected'.
         """
-        bias_report = yield from _stream_agent(client, model_name, "bias_analyst", bias_prompt, 300)
+        bias_report = yield from _stream_agent(client, model_name, "bias_analyst", bias_prompt, 600)
 
         # --- AGENT 2: THE PROSECUTOR ---
         prosecutor_prompt = f"""
@@ -159,7 +179,7 @@ def analyze_claim_events(claim, evidence_list, vlm_context=None, c2pa_data=None)
         Provide a sharp, evidence-based argument debunking the claim. Cite evidence by its number, e.g. [1].
         """
 
-        prosecutor_argument = yield from _stream_agent(client, model_name, "prosecutor", prosecutor_prompt, 400)
+        prosecutor_argument = yield from _stream_agent(client, model_name, "prosecutor", prosecutor_prompt, 700)
 
         # --- AGENT 3: THE DEFENSE ---
         defense_prompt = f"""
@@ -175,7 +195,7 @@ def analyze_claim_events(claim, evidence_list, vlm_context=None, c2pa_data=None)
         Provide a nuanced counter-argument. Cite evidence by its number, e.g. [2].
         """
 
-        defense_argument = yield from _stream_agent(client, model_name, "defense", defense_prompt, 400)
+        defense_argument = yield from _stream_agent(client, model_name, "defense", defense_prompt, 700)
 
         # --- AGENT 4: THE JUDGE ---
         judge_prompt = f"""
@@ -227,12 +247,15 @@ def analyze_claim_events(claim, evidence_list, vlm_context=None, c2pa_data=None)
             model=model_name,
             messages=[{"role": "user", "content": judge_prompt}],
             temperature=0.1,
-            max_tokens=500,
-            response_format={"type": "json_object"}
+            max_tokens=1000,
+            response_format={"type": "json_object"},
+            **reasoning_options(model_name),
         )
 
-        output = j_res.choices[0].message.content
-        res = json.loads(output)
+        output = j_res.choices[0].message.content or ""
+        # Tolerate a code fence or stray text around the JSON object.
+        start, end = output.find("{"), output.rfind("}")
+        res = json.loads(output[start:end + 1] if start != -1 and end > start else output)
 
         nli = res.get("verdict", "Neutral")
         res["reason"] = f"[{nli.upper()}] {res.get('reason')}"

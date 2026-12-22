@@ -136,7 +136,7 @@ The backend loads the fine-tuned classifier from the first of these that exists:
 2. `factshield/backend/factshield_model/`
 3. The Hugging Face Hub repo in `FACTSHIELD_MODEL_ID`
 
-If none is available, the backend still starts and runs in retrieval + LLM-only mode: verdicts come from evidence retrieval and LLaMA reasoning, and token attributions are skipped. `/neural-stats` reports `classifier_available: false` in that case. The default location is:
+If none is available, the backend still starts and runs in retrieval + LLM-only mode: verdicts come from evidence retrieval and LLM reasoning, and token attributions are skipped. `/neural-stats` reports `classifier_available: false` in that case. The default location is:
 
 ```text
 factshield/backend/factshield_model/
@@ -181,7 +181,8 @@ The backend reads configuration from `factshield/.env`.
 | `GROQ_API_KEY` | Yes for LLM reasoning | API key used by `models/reasoning.py` |
 | `WHISPER_DEVICE` | No | Faster-Whisper device, defaults to `cpu` |
 | `WHISPER_COMPUTE_TYPE` | No | Faster-Whisper compute type, defaults to `int8` |
-| `GROQ_VISION_MODEL` | No | Groq vision model for image analysis |
+| `GROQ_REASONING_MODEL` | No | Groq model for the four debate agents, defaults to `openai/gpt-oss-120b` |
+| `GROQ_VISION_MODEL` | No | Groq vision model for image analysis, defaults to `qwen/qwen3.6-27b` |
 | `FACTSHIELD_MODEL_PATH` | No | Folder containing the fine-tuned classifier |
 | `FACTSHIELD_MODEL_ID` | No | Hugging Face Hub repo id to download the classifier from |
 | `CORS_ORIGINS` | No | Comma-separated origins allowed to call the API |

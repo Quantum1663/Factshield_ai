@@ -21,7 +21,7 @@
 │  │  ┌─────────┐  ┌──────────┐  ┌───────┐  ┌──────────┐  │   │
 │  │  │ Step 1  │→ │  Step 2  │→ │Step 3 │→ │  Step 4  │  │   │
 │  │  │Classify │  │ Search + │  │  RAG  │  │   LLM    │  │   │
-│  │  │(XLM-R)  │  │  Scrape  │  │(FAISS)│  │(Llama3.3)│  │   │
+│  │  │(XLM-R)  │  │  Scrape  │  │(FAISS)│  │(GPT-OSS) │  │   │
 │  │  └─────────┘  └──────────┘  └───────┘  └──────────┘  │   │
 │  │                                              │         │   │
 │  │                                         ┌────┴─────┐   │   │
@@ -61,7 +61,7 @@
 - **Deduplication**: Semantic dedup via L2 distance threshold (< 0.1 = ~95% similarity)
 
 ### Step 4: LLM Reasoning (Multi-Agent Debate)
-- **Model**: Llama 3.3 70B via Groq API
+- **Model**: openai/gpt-oss-120b via Groq API (set GROQ_REASONING_MODEL to change)
 - **Architecture**: 3-agent sequential debate
   - **Prosecutor**: Builds case for claim being false/misleading
   - **Defense**: Argues for truth, nuance, or missing context

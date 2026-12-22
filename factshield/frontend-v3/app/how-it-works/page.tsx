@@ -6,7 +6,7 @@ import { getNeuralStats, NeuralStats } from "@/lib/api";
 const STEPS = [
   {
     title: "Read the input",
-    body: "Text goes straight through. Images are read with Tesseract OCR and a LLaMA 4 Scout vision model; videos are transcribed with Faster-Whisper and sampled for on-screen text. C2PA content credentials are checked when a file carries them.",
+    body: "Text goes straight through. Images are read with Tesseract OCR and a Qwen3.6 vision model; videos are transcribed with Faster-Whisper and sampled for on-screen text. C2PA content credentials are checked when a file carries them.",
   },
   {
     title: "First opinion from a local classifier",
@@ -18,7 +18,7 @@ const STEPS = [
   },
   {
     title: "Argue it out",
-    body: "Four LLaMA 3.3 70B agents (bias analyst, prosecution, defence and judge) read the claim and evidence. The judge returns the verdict, the evidence it relied on, and any logical fallacies in the framing.",
+    body: "Four GPT-OSS 120B agents (bias analyst, prosecution, defence and judge) read the claim and evidence. The judge returns the verdict, the evidence it relied on, and any logical fallacies in the framing.",
   },
   {
     title: "Explain the result",
@@ -44,7 +44,7 @@ export default function HowItWorksPage() {
 
   const components = [
     { label: "Local classifier", ok: Boolean(stats?.classifier_available), detail: stats?.classifier_available ? "XLM-RoBERTa loaded" : "Not loaded: verdicts use retrieval and the LLM only" },
-    { label: "Reasoning model", ok: Boolean(stats?.groq_configured), detail: stats?.groq_configured ? "LLaMA 3.3 via Groq" : "No Groq API key set" },
+    { label: "Reasoning model", ok: Boolean(stats?.groq_configured), detail: stats?.groq_configured ? "GPT-OSS 120B via Groq" : "No Groq API key set" },
     { label: "Evidence index", ok: Boolean(stats?.index_consistent), detail: stats ? `${(stats.vector_count ?? 0).toLocaleString()} vectors` : "" },
     { label: "Image OCR", ok: Boolean(stats?.ocr_available), detail: stats?.ocr_available ? "Tesseract found" : "Tesseract not installed" },
     { label: "Video", ok: Boolean(stats?.video_support), detail: stats?.video_support ? "Whisper and MoviePy ready" : "Video tools missing" },
